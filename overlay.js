@@ -36,6 +36,13 @@
     .field input, .card .edit { all: unset; display: block; width: 100%; font: inherit; color: var(--text); }
     .card .edit { width: 320px; }
     .field input::placeholder { color: var(--text2); }
+    .add { position: fixed; z-index: 2; display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: var(--bg); color: var(--text);
+      border: 1px solid var(--sep); border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08);
+      white-space: nowrap; pointer-events: auto; cursor: pointer; user-select: none; -webkit-user-select: none; }
+    .add svg { display: block; width: 11px; height: 12px; }
+    .add path { fill: var(--lit); }
+    .add rect { fill: var(--lines); }
+    .add span { color: var(--text2); font-size: 11px; }
     .pill { position: fixed; right: 12px; bottom: 12px; padding: 3px 9px; border-radius: 10px; background: var(--mark);
       color: rgba(0,0,0,.75); font-size: 12px; pointer-events: auto; cursor: pointer; }
     .pill:hover { background: var(--lit); }
@@ -217,6 +224,9 @@
   let field = null; // { el, input, pending, anchor }
   let pick = false;
   let gesture = null; // { x, y, dragging }
+  let pressing = false; // the mouse is down on the page: a selection may be under way
+  let add = null; // the "Add note" button over the selected text
+  let selectedOn = null; // the path the selection was made on
   let swallow = false;
   let hoverOutline = null, dragBox = null;
   let pill = null, unplaced = [], unplacedAt = 0;
@@ -270,23 +280,15 @@
       // What the note is on stays shown with its card closed: a faint outline, an underline.
       if (d.outline) { d.outline.style.display = ''; placeRect(d.outline, at.rect); d.outline.classList.toggle('faint', !lit); tone(d.outline, d.dark); }
       if (d.lines) {
-        while (d.lines.length < at.lines.length) d.lines.push(div('line'));
-        while (d.lines.length > at.lines.length) d.lines.pop().remove();
-        at.lines.forEach((r, i) => {
-          const l = d.lines[i];
-          l.style.display = '';
-          place(l, r.left, r.bottom - 1);
-          l.style.width = r.width + 'px';
-          l.classList.toggle('lit', lit);
-          tone(l, d.dark);
-        });
+        drawLines(d.lines, at.lines, lit, d.dark);
       }
     }
     drawPill();
     if (field) {
       const dark = isDark(field.anchor);
       tone(field.el, dark);
-      if (field.pending.kind !== 'text') {
+      if (field.range) drawLines(field.lines, lineRects(field.range), true, dark);
+      else {
         const at = resolve(field.pending);
         if (!field.shape) field.shape = div(field.pending.kind === 'box' ? 'box' : 'outline');
         if (at) placeRect(field.shape, at.rect);
@@ -295,6 +297,20 @@
       }
     }
     if (card) placeCard();
+    drawAdd();
+  }
+
+  function drawLines(lines, rects, lit, dark) {
+    while (lines.length < rects.length) lines.push(div('line'));
+    while (lines.length > rects.length) lines.pop().remove();
+    rects.forEach((r, i) => {
+      const l = lines[i];
+      l.style.display = '';
+      place(l, r.left, r.bottom - 1);
+      l.style.width = r.width + 'px';
+      l.classList.toggle('lit', lit);
+      tone(l, dark);
+    });
   }
 
   function makeDrawn(n) {
@@ -443,14 +459,14 @@
     input.addEventListener('blur', cancel);
   }
 
-  function openField(pending, spot, anchor) {
+  function openField(pending, spot, anchor, range) {
     closeField();
     const el = div('field');
     const input = document.createElement('input');
     input.placeholder = 'Note for the agent';
     input.spellcheck = true;
     el.appendChild(input);
-    const f = { el, input, pending, anchor, done: false };
+    const f = { el, input, pending, anchor, range, lines: [], done: false };
     field = f;
     tone(el, isDark(anchor));
     const w = 320, h = el.offsetHeight || 30;
@@ -469,6 +485,7 @@
     f.done = true;
     f.el.remove();
     f.shape?.remove();
+    f.lines.forEach((l) => l.remove());
     schedule();
   }
 
@@ -486,27 +503,101 @@
 
   // ---- Adding -----------------------------------------------------------------------------
 
-  function addNote() {
+  // The selected text: { range, el (the element that holds it), text }, or null.
+  function selected() {
     const sel = getSelection();
-    if (sel && !sel.isCollapsed && sel.rangeCount && oneLine(sel.toString())) {
-      const range = sel.getRangeAt(0);
-      let el = range.commonAncestorContainer;
-      if (el.nodeType !== 1) el = el.parentElement;
-      if (el && !host.contains(el) && el !== host) {
-        const text = oneLine(range.toString()).slice(0, 300);
-        const rects = [...range.getClientRects()].filter((r) => r.width || r.height);
-        const last = rects[rects.length - 1] || range.getBoundingClientRect();
-        openField({ kind: 'text', selector: selectorOf(el), text }, last, el);
-        return;
-      }
+    if (!sel || sel.isCollapsed || !sel.rangeCount || !oneLine(sel.toString())) return null;
+    const range = sel.getRangeAt(0).cloneRange();
+    // A triple-click ends at the start of the next block: back to the last text it holds.
+    if (!range.endOffset && !range.collapsed) {
+      const walker = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
+      let last = null;
+      for (let n; (n = walker.nextNode());) if (n !== range.endContainer && oneLine(n.data) && range.intersectsNode(n)) last = n;
+      if (last) range.setEnd(last, last.length);
     }
-    setPick(true);
+    let el = range.commonAncestorContainer;
+    if (el.nodeType !== 1) el = el.parentElement;
+    if (!el || host.contains(el)) return null;
+    return { range, el, text: oneLine(range.toString()).slice(0, 300) };
+  }
+
+  function addNote() {
+    const s = selected();
+    if (s) textNote(s);
+    else setPick(true);
+  }
+
+  function textNote({ range, el, text }) {
+    const rects = [...range.getClientRects()].filter((r) => r.width || r.height);
+    const last = rects[rects.length - 1] || range.getBoundingClientRect();
+    openField({ kind: 'text', selector: selectorOf(el), text }, last, el, range);
+  }
+
+  // ---- The "Add note" button ----------------------------------------------------------------
+
+  // The part of the window an element's text shows in: the window, less what its scrolling or
+  // clipping ancestors cut off.
+  function viewOf(el) {
+    const v = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    let position = 'static';
+    for (let e = el; e && e !== document.body && e !== document.documentElement && position !== 'fixed'; e = e.parentElement) {
+      const c = getComputedStyle(e);
+      if (position === 'absolute' && c.position === 'static') continue;
+      position = c.position;
+      const r = e.getBoundingClientRect();
+      if (c.overflowX !== 'visible') { v.left = Math.max(v.left, r.left); v.right = Math.min(v.right, r.right); }
+      if (c.overflowY !== 'visible') { v.top = Math.max(v.top, r.top); v.bottom = Math.min(v.bottom, r.bottom); }
+    }
+    return v;
+  }
+
+  // Where the selected text is on screen, its visible lines only: { el, left, top, right, bottom }.
+  function selectionSpot() {
+    if (field || pick || gesture || pressing || card?.pinned || selectedOn !== location.pathname) return null;
+    const s = selected();
+    if (!s || s.range.collapsed || !s.text || s.el.isContentEditable || s.el.closest('input, textarea, select')) return null;
+    const v = viewOf(s.el);
+    const rects = lineRects(s.range).filter((r) => r.bottom > v.top && r.top < v.bottom && r.right > v.left && r.left < v.right);
+    if (!rects.length) return null;
+    return {
+      el: s.el,
+      left: Math.max(v.left, Math.min(...rects.map((r) => r.left))), right: Math.min(v.right, Math.max(...rects.map((r) => r.right))),
+      top: Math.max(v.top, Math.min(...rects.map((r) => r.top))), bottom: Math.min(v.bottom, Math.max(...rects.map((r) => r.bottom))),
+    };
+  }
+
+  function drawAdd() {
+    const at = selectionSpot();
+    if (!at) { add?.remove(); add = null; return; }
+    if (!add) {
+      add = div('add');
+      add.innerHTML = MARK_SVG + 'Add note<span>C</span>';
+    }
+    tone(add, isDark(at.el));
+    const w = add.offsetWidth, h = add.offsetHeight;
+    let y = at.top - h - 6;
+    if (y < 4) y = Math.min(at.bottom + 6, innerHeight - h - 4);
+    place(add, Math.min(Math.max((at.left + at.right - w) / 2, 4), innerWidth - w - 4), y);
+  }
+
+  document.addEventListener('selectionchange', () => { selectedOn = location.pathname; schedule(); });
+
+  // A press on the button reaches neither the page nor the selection.
+  for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click']) {
+    addEventListener(type, (e) => {
+      if (!add || !e.composedPath().includes(add)) return;
+      e.stopImmediatePropagation();
+      if (type === 'mousedown') e.preventDefault();
+      const s = type === 'click' && e.button === 0 && selected();
+      if (s) textNote(s);
+    }, true);
   }
 
   function setPick(on) {
     pick = on;
     if (on) document.documentElement.setAttribute('data-hostnote-pick', '');
     else { document.documentElement.removeAttribute('data-hostnote-pick'); hoverOutline?.remove(); hoverOutline = null; }
+    schedule();
   }
 
   function elementNote(x, y) {
@@ -574,6 +665,7 @@
   addEventListener('pointerdown', (e) => {
     if (ours(e)) return;
     if (card?.pinned) hideCard();
+    if (e.button === 0) { pressing = true; schedule(); }
     const alt = e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey;
     if (e.button !== 0 || !(pick || alt)) return;
     e.stopImmediatePropagation();
@@ -582,6 +674,8 @@
   }, true);
 
   addEventListener('pointermove', (e) => {
+    // A release the page never heard of (a context menu took it).
+    if (pressing && !e.buttons) { pressing = false; schedule(); }
     if (gesture) {
       e.stopImmediatePropagation();
       const dx = e.clientX - gesture.x, dy = e.clientY - gesture.y;
@@ -604,6 +698,7 @@
   }, true);
 
   addEventListener('pointerup', (e) => {
+    if (pressing) { pressing = false; schedule(); }
     if (!gesture) return;
     e.stopImmediatePropagation();
     const g = gesture;
@@ -616,7 +711,7 @@
     else elementNote(g.x, g.y);
   }, true);
 
-  addEventListener('pointercancel', () => { gesture = null; swallow = false; dragBox?.remove(); dragBox = null; }, true);
+  addEventListener('pointercancel', () => { pressing = false; gesture = null; swallow = false; dragBox?.remove(); dragBox = null; }, true);
 
   // While a gesture runs, the page gets no click (no link followed, no ⌥-click download),
   // no focus change, no text selection and no drag.

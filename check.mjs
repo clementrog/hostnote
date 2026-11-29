@@ -409,6 +409,87 @@ else {
       await type('say more');
       assert.ok(lines().some((l) => /^- \/ · text "Some" in `p` — say more <!-- id:\w+ -->$/.test(l)), lines().join('\n'));
     });
+    const addBtn = () => layer(`(() => { const a = r.querySelector('.add'); if (!a) return null; const b = a.getBoundingClientRect(); return { left: b.left, top: b.top, right: b.right, bottom: b.bottom, text: a.textContent, bg: getComputedStyle(a).backgroundColor }; })()`);
+    const boxOf = (sel) => js(`(() => { const e = document.querySelector('${sel}'); const r = document.createRange(); r.selectNodeContents(e); const b = r.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom }; })()`);
+    const drag = async (b, then) => {
+      const y = (b.top + b.bottom) / 2;
+      await mouse('mouseMoved', b.left + 1, y);
+      await mouse('mousePressed', b.left + 1, y);
+      for (const x of [(b.left + b.right) / 2, b.right + 1]) await mouse('mouseMoved', x, y);
+      await sleep(100);
+      await then?.();
+      await mouse('mouseReleased', b.right + 1, y);
+      await sleep(150);
+    };
+    await check('a mouse drag shows "Add note" at release, above and centred; a click on it saves a note on those words', async () => {
+      const block = await boxOf('main div:nth-of-type(2)');
+      await js(`window.__heard = []; for (const t of ['pointerdown', 'mousedown', 'mouseup', 'click']) document.addEventListener(t, () => window.__heard.push(t), true)`);
+      await drag(block, async () => assert.equal(await addBtn(), null, 'none during the drag'));
+      const b = await addBtn();
+      assert.equal(b?.text, 'Add noteC');
+      assert.equal(b.bg, 'rgb(30, 30, 30)');
+      assert.ok(b.bottom <= block.top && b.bottom > block.top - 12, JSON.stringify([b, block]));
+      assert.ok(Math.abs((b.left + b.right) - (block.left + block.right)) < 4, JSON.stringify([b, block]));
+      await shot('add-light.png');
+      await js('window.__heard = []');
+      const at = [(b.left + b.right) / 2, (b.top + b.bottom) / 2];
+      await mouse('mousePressed', ...at);
+      assert.equal(await js('getSelection().toString()'), 'Second block');
+      await mouse('mouseReleased', ...at);
+      await sleep(150);
+      assert.deepEqual(await js('window.__heard'), []);
+      assert.equal(await addBtn(), null);
+      assert.ok(await layer(`r.activeElement === r.querySelector('.field input')`), 'caret in the field');
+      const line = () => layer(`(() => { const l = r.querySelector('.line.lit'); if (!l) return null; const b = l.getBoundingClientRect(); return [b.left, b.top + 1, b.width]; })()`);
+      const under = await line();
+      assert.ok(under && Math.abs(under[0] - block.left) < 2 && Math.abs(under[1] - block.bottom) < 2 && Math.abs(under[2] - (block.right - block.left)) < 2, JSON.stringify([under, block]));
+      await shot('add-field.png');
+      await js('scrollTo(0, 40)');
+      await sleep(150);
+      assert.ok(Math.abs((await line())[1] - (block.bottom - 40)) < 2, 'the underline follows the scroll');
+      await js('scrollTo(0, 0)');
+      await type('from the button');
+      assert.ok(lines().some((l) => /^- \/ · text "Second block" in `div:nth-of-type\(2\)` — from the button/.test(l)), lines().join('\n'));
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('\n').filter((l) => !l.includes('from the button')).join('\n'));
+      await sleep(900);
+    });
+    await check('"Add note" follows the scroll, goes out of view with its text, sits below at the top edge, goes with the selection', async () => {
+      const p = await boxOf('p');
+      await js(`(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('p')); getSelection().removeAllRanges(); getSelection().addRange(r); })()`);
+      await sleep(150);
+      const first = await addBtn();
+      await js('scrollTo(0, 20)');
+      await sleep(150);
+      assert.ok(Math.abs(first.top - 20 - (await addBtn()).top) < 1, 'follows');
+      await js(`scrollTo(0, ${p.top - 10})`);
+      await sleep(150);
+      assert.ok((await addBtn()).top >= 10 + p.bottom - p.top, 'below');
+      await shot('add-top.png');
+      await js(`scrollTo(0, ${p.bottom + 5})`);
+      await sleep(150);
+      assert.equal(await addBtn(), null, 'out of view');
+      await js('scrollTo(0, 0)');
+      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+      await sleep(400);
+      assert.equal((await addBtn()).bg, 'rgb(255, 255, 255)');
+      await shot('add-dark.png');
+      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+      await click(700, 600);
+      await sleep(150);
+      assert.equal(await js('getSelection().isCollapsed'), true);
+      assert.equal(await addBtn(), null);
+    });
+    await check('no "Add note" for text selected in a field of the page', async () => {
+      for (const html of ['<input value="typed words here">', '<textarea>typed words here</textarea>', '<div contenteditable>typed words here</div>']) {
+        await js(`document.body.insertAdjacentHTML('beforeend', '<div id="fields" style="position:fixed;left:300px;top:400px;background:#fff">${html}</div>')`);
+        const b = await js(`(() => { const b = document.querySelector('#fields > *').getBoundingClientRect(); return { left: b.left + 4, right: b.left + 90, top: b.top, bottom: b.top + 22 }; })()`);
+        await drag(b);
+        assert.ok((await js(`(() => { const f = document.querySelector('#fields > *'); return f.value ? f.value.slice(f.selectionStart, f.selectionEnd) : getSelection().toString(); })()`)).length > 3, 'something is selected in ' + html);
+        assert.equal(await addBtn(), null, html);
+        await js(`document.getElementById('fields').remove()`);
+      }
+      await js('getSelection().removeAllRanges()');
+    });
     await check('C and N typed in a field of the page stay the page\'s', async () => {
       await js(`(() => { getSelection().removeAllRanges(); const i = document.createElement('input'); i.id = 'typing'; i.style.cssText = 'position:fixed;left:0;bottom:0'; document.body.append(i); i.focus({ preventScroll: true }); })()`);
       await key('KeyC', 'c');

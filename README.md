@@ -61,6 +61,8 @@ Open the URL it prints instead of your dev server's. Add `--tailnet` to also ser
 | N / ⇧N | Next / previous note. |
 | Escape | Cancel. |
 
+Select some text and an **Add note** button shows above it: click it, or press C.
+
 Click a mark to open its note. Click the text to edit it, Return to save. The keys do nothing while you type in a field of the page.
 
 ### Tell your agent
