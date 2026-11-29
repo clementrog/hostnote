@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/clementrog/hostnote/main/docs/icon-dark.png" />
+    <img src="https://raw.githubusercontent.com/clementrog/hostnote/main/docs/icon.png" width="112" alt="" />
+  </picture>
+</p>
+
 <h1 align="center">hostnote</h1>
 
 <p align="center">
