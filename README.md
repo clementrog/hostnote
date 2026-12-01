@@ -20,7 +20,7 @@
 
 hostnote puts a notes layer on your local dev server. Click an element, select some text or draw a box, and type what's wrong. Your agent gets the exact spot, not your best description of it.
 
-Each note is one line in `.hostnote.md`. Say "do my notes": the agent makes each change, deletes the line, and the note leaves the page.
+Each note is one line in `.hostnote.md`. Say "do my notes": the agent makes each change and writes its reply at the end of the line. The note turns green on the page, or blue when the agent has a question, and stays there until you close it.
 
 - **Any stack.** hostnote is a proxy in front of your dev server. Nothing to install in your app, and hot reload keeps working.
 - **Any agent.** Claude Code, Codex, or any agent that can read a file in your project.
@@ -67,18 +67,22 @@ Select some text and an **Add note** button shows above it: click it, or press C
 
 Click a mark to open its note. Click the text to edit it, Return to save. The keys do nothing while you type in a field of the page.
 
+Once the agent has replied, **Close** removes the line and **Reopen** makes the note open again. A line that leaves the file any other way stays on the page as removed, with **Put back**, until you stop hostnote.
+
+The count at the bottom right, such as `3 open · 2 to check`, covers every page. Click it to list every note.
+
 ### Tell your agent
 
 Add this to your `AGENTS.md` or `CLAUDE.md`:
 
 ```md
-When I say "do my notes", read `.hostnote.md`, act on each line, then delete it.
+When I say "do my notes", read `.hostnote.md` and act on each line with no `→` reply. Then append ` → done: what changed` to the end of that line, or ` → ask: your question` if you could not do it or are unsure. Never delete a line.
 ```
 
 A note looks like this:
 
 ```md
-- /pricing · `main > div:nth-of-type(2)` "Team plan $12 per seat" — too much space <!-- id:p0q1 -->
+- /pricing · `main > div:nth-of-type(2)` "Team plan $12 per seat" — too much space <!-- id:p0q1 --> → done: 48px of padding, was 96
 ```
 
 Don't want notes in git? Add `.hostnote.md` to your `.gitignore`.

@@ -13,7 +13,8 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT_TAG = Buffer.from('<script src="/__hostnote/overlay.js"></script>');
-const HEADER = '<!-- Notes left on the running app with hostnote, one per line: act on each note, then delete its line. -->';
+const OLD_HEADER = '<!-- Notes left on the running app with hostnote, one per line: act on each note, then delete its line. -->';
+const HEADER = '<!-- Notes left on the running app with hostnote, one per line. Act on each line with no → reply, then append " → done: what changed" or " → ask: question" to the end of that line. Never delete a line: lines with a reply wait for the user. -->';
 
 // ---- The notes file -------------------------------------------------------------------------
 
@@ -24,7 +25,7 @@ const LINE = new RegExp(
     `text ${Q('tText')} in \`(?<tSel>[^\`]*)\`` + '|' +
     `(?:(?<eFlag>layout) |add (?<place>before|after|in) )?\`(?<eSel>[^\`]*)\` ${Q('eText')}(?: (?<ew>\\d+)×(?<eh>\\d+) at (?<ex>-?\\d+),(?<ey>-?\\d+))?` + '|' +
     '(?:(?<bFlag>layout|add) )?box (?<bx>-?\\d+),(?<by>-?\\d+) (?<bw>\\d+)×(?<bh>\\d+) in `(?<bSel>[^`]*)`' +
-  ')(?:, window (?<winW>\\d+)×(?<winH>\\d+))? — (?<note>.*) <!-- id:(?<id>[a-z0-9]+) -->\\s*$', 'd');
+  ')(?:, window (?<winW>\\d+)×(?<winH>\\d+))? — (?<note>.*) <!-- id:(?<id>[a-z0-9]+) -->(?<tail>\\s*→\\s*(?<reply>.*?))?\\s*$', 'd');
 
 const quote = (s) => '"' + oneLine(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
 const unquote = (s) => s.replace(/\\(.)/g, '$1');
@@ -34,10 +35,11 @@ const tick = (s) => '`' + oneLine(s).replace(/`/g, '') + '`';
 const noteText = (s) => oneLine(s).replace(/-->/g, '-- >').replace(/<!--/g, '< !--');
 
 // flag: layout (its size and position too) or add (where); none on a plain note.
+// reply: what the agent wrote after the id comment; none on an open note.
 export function parseLine(line) {
   const g = LINE.exec(line)?.groups;
   if (!g) return null;
-  const n = { id: g.id, page: g.page, note: g.note };
+  const n = { id: g.id, page: g.page, note: g.note, reply: g.reply || undefined };
   const win = g.winW && { winW: +g.winW, winH: +g.winH };
   if (g.tSel !== undefined) return { ...n, kind: 'text', selector: g.tSel, text: unquote(g.tText) };
   if (g.bSel !== undefined) return { ...n, kind: 'box', flag: g.bFlag, selector: g.bSel, x: +g.bx, y: +g.by, w: +g.bw, h: +g.bh, ...win };
@@ -62,36 +64,77 @@ export function formatLine(n) {
   return `- ${page} · ${on} — ${noteText(n.note)} <!-- id:${n.id} -->`;
 }
 
+// A line that names a note, even when it no longer parses.
+const holds = (line, id) => { const n = parseLine(line); return n ? n.id === id : new RegExp(`<!--\\s*id:\\s*${id}\\b`).test(line); };
+
 export function store(file) {
   const read = () => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
+  let known = new Map(); // id → its line, as last read
+  const removed = new Map(); // id → its last line, when it left the file (or stopped parsing) without the page asking
+  // The file's lines, after noting what left it and what came back.
+  function sync() {
+    const lines = read().split('\n');
+    const now = new Map();
+    for (const l of lines) { const n = parseLine(l); if (n) now.set(n.id, l); }
+    for (const [id, l] of known) if (!now.has(id)) removed.set(id, l);
+    for (const id of now.keys()) removed.delete(id);
+    known = now;
+    return lines;
+  }
+  // Append only: lines an agent edited or removed stay as they are.
+  function append(line) {
+    const lines = sync();
+    const old = lines.indexOf(OLD_HEADER);
+    if (old >= 0) { lines[old] = HEADER; fs.writeFileSync(file, lines.join('\n')); }
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const now = read();
+    const prefix = now === '' ? HEADER + '\n\n' : now.endsWith('\n') ? '' : '\n';
+    fs.appendFileSync(file, prefix + line + '\n');
+    sync();
+  }
   return {
     file,
-    list: () => read().split('\n').map(parseLine).filter(Boolean),
+    sync,
+    list() {
+      sync();
+      return [...[...known.values()].map(parseLine), ...[...removed.values()].map((l) => ({ ...parseLine(l), removed: true }))];
+    },
     add(n) {
       const id = Math.random().toString(36).slice(2, 6);
       const line = formatLine({ ...n, id });
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      const now = read();
-      // Append only: lines an agent edited or removed stay as they are.
-      const prefix = now === '' ? HEADER + '\n\n' : now.endsWith('\n') ? '' : '\n';
-      fs.appendFileSync(file, prefix + line + '\n');
+      append(line);
       return { ...parseLine(line) };
     },
     remove(id) {
-      const now = read();
-      const lines = now.split('\n');
-      const kept = lines.filter((l) => parseLine(l)?.id !== id);
+      const lines = sync();
+      known.delete(id);
+      removed.delete(id);
+      const kept = lines.filter((l) => !holds(l, id));
       if (kept.length !== lines.length) fs.writeFileSync(file, kept.join('\n'));
     },
-    // Only the note's text changes: the rest of its line and every other line stay as they are.
+    // Only the note's text changes, and its reply goes: the note is open again. The rest of its
+    // line and every other line stay as they are.
     edit(id, note) {
-      const lines = read().split('\n');
-      const i = lines.findIndex((l) => parseLine(l)?.id === id);
+      const lines = sync();
+      const i = lines.findLastIndex((l) => parseLine(l)?.id === id);
       if (i < 0) return null;
-      const [start, end] = LINE.exec(lines[i]).indices.groups.note;
-      lines[i] = lines[i].slice(0, start) + noteText(note) + lines[i].slice(end);
+      const at = LINE.exec(lines[i]).indices.groups;
+      let line = lines[i];
+      if (at.tail) line = line.slice(0, at.tail[0]) + line.slice(at.tail[1]);
+      lines[i] = line.slice(0, at.note[0]) + noteText(note) + line.slice(at.note[1]);
       fs.writeFileSync(file, lines.join('\n'));
       return parseLine(lines[i]);
+    },
+    // A removed note's line again: in place of what is left of it, else at the end.
+    putBack(id) {
+      const lines = sync();
+      const line = removed.get(id);
+      if (!line) return;
+      const i = lines.findIndex((l) => holds(l, id));
+      if (i < 0) return append(line);
+      lines[i] = line;
+      fs.writeFileSync(file, lines.filter((l, j) => j === i || !holds(l, id)).join('\n'));
+      sync();
     },
   };
 }
@@ -204,7 +247,9 @@ export async function start({ target, listenFrom = target + 1000, folder = proje
   const overlay = path.join(here, 'overlay.js');
   const clients = new Set();
   const changed = () => { for (const c of clients) c.write('data: change\n\n'); };
-  fs.watchFile(notes.file, { interval: 250 }, changed);
+  notes.sync();
+  const onFile = () => { notes.sync(); changed(); };
+  fs.watchFile(notes.file, { interval: 250 }, onFile);
 
   async function own(req, res) {
     const url = new URL(req.url, 'http://x');
@@ -222,15 +267,16 @@ export async function start({ target, listenFrom = target + 1000, folder = proje
       if (!oneLine(n.note)) return json(400, { error: 'empty note' });
       return json(200, notes.add(n));
     }
-    const del = /^\/__hostnote\/notes\/([a-z0-9]+)$/.exec(url.pathname);
-    if (del && req.method === 'DELETE') { notes.remove(del[1]); return json(200, { ok: true }); }
-    if (del && req.method === 'PATCH') {
+    const one = /^\/__hostnote\/notes\/([a-z0-9]+)$/.exec(url.pathname);
+    if (one && req.method === 'POST') { notes.putBack(one[1]); changed(); return json(200, { ok: true }); }
+    if (one && req.method === 'DELETE') { notes.remove(one[1]); changed(); return json(200, { ok: true }); }
+    if (one && req.method === 'PATCH') {
       let body = '';
       for await (const chunk of req) body += chunk;
       let n;
       try { n = JSON.parse(body); } catch { return json(400, { error: 'bad json' }); }
       if (!noteText(n.note)) return json(400, { error: 'empty note' });
-      const edited = notes.edit(del[1], n.note);
+      const edited = notes.edit(one[1], n.note);
       return edited ? json(200, edited) : json(404, { error: 'gone' });
     }
     if (url.pathname === '/__hostnote/events') {
@@ -322,7 +368,7 @@ export async function start({ target, listenFrom = target + 1000, folder = proje
     console.log(`notes: ${notes.file}`);
   }
   const close = () => {
-    fs.unwatchFile(notes.file, changed);
+    fs.unwatchFile(notes.file, onFile);
     for (const c of clients) c.end();
     for (const s of servers) { s.closeAllConnections?.(); s.close(); }
   };

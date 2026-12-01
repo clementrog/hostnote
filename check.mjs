@@ -32,7 +32,7 @@ main { position: relative; height: 900px; background: #f4f4f4; padding: 20px; }
 const seen = {};
 const upstream = http.createServer((req, res) => {
   seen.host = req.headers.host; seen.origin = req.headers.origin; seen.encoding = req.headers['accept-encoding'];
-  if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "script-src 'none'" }); return res.end(PAGE); }
+  if (['/', '/other', '//evil.example/x'].includes(req.url)) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "script-src 'none'" }); return res.end(PAGE); }
   if (req.url === '/gz') { res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' }); return res.end(zlib.gzipSync(PAGE)); }
   if (req.url === '/app.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'content-encoding': 'gzip' }); return res.end(zlib.gzipSync('console.log(1)')); }
   if (req.url === '/redirect') { res.writeHead(302, { location: `http://localhost:${upPort}/target?a=1` }); return res.end(); }
@@ -251,6 +251,87 @@ await check('editing a note changes only its text; empty is refused, a gone line
   assert.equal(fs.readFileSync(file, 'utf8'), before.replace('— keep <!--', '— new text "q" -- > x <!--'));
 });
 
+const API = base + '/__hostnote/notes';
+const get = async () => (await fetch(API)).json();
+const close = (id) => fetch(`${API}/${id}`, { method: 'DELETE' });
+const write = (...l) => fs.writeFileSync(file, [...l, ''].join('\n'));
+const A = '- /p · `h1` "One" — first <!-- id:aa11 -->', B = '- /q · box 1,2 3×4 in `main` — second <!-- id:bb22 -->';
+const forgetAll = async () => { for (const n of await get()) await close(n.id); };
+await forgetAll();
+await check('a reply after the id comment is read, leniently; the note is as before', async () => {
+  for (const [tail, want] of [['', undefined], [' → done: moved it', 'done: moved it'], ['→ ask: which one? ', 'ask: which one?'], [' → fixed → twice', 'fixed → twice'], [' → ', undefined], [' → done: crlf\r', 'done: crlf']]) {
+    const n = parseLine(A + tail);
+    assert.equal(n?.reply, want, tail);
+    assert.equal(n.note, 'first');
+  }
+});
+await check('editing an answered note takes its reply away, the rest of the file stays', async () => {
+  write('<!-- h -->', '', A + ' → done: moved it', B + ' → ask: which?');
+  const res = await fetch(`${API}/aa11`, { method: 'PATCH', body: JSON.stringify({ note: 'first' }) });
+  assert.equal((await res.json()).reply, undefined);
+  assert.equal(fs.readFileSync(file, 'utf8'), ['<!-- h -->', '', A, B + ' → ask: which?', ''].join('\n'));
+});
+await check('a line that leaves the file is remembered, with its reply; back in the file, it is forgotten; nothing is written by itself', async () => {
+  write(A, B + ' → done: yes');
+  await get();
+  write('');
+  await sleep(700); // seen with no page asking
+  write('', '');
+  let got = await get();
+  assert.deepEqual(got.map((n) => [n.id, n.removed, n.reply]), [['aa11', true, undefined], ['bb22', true, 'done: yes']]);
+  assert.equal(fs.readFileSync(file, 'utf8'), '\n\n');
+  write(A);
+  got = await get();
+  assert.deepEqual(got.map((n) => [n.id, n.removed]), [['aa11', undefined], ['bb22', true]]);
+  await fetch(`${API}/bb22`, { method: 'POST' });
+  assert.equal(fs.readFileSync(file, 'utf8'), [A, B + ' → done: yes', ''].join('\n'));
+  await fetch(`${API}/bb22`, { method: 'POST' });
+  assert.equal(lines().length, 2, 'put back once');
+});
+await check('a delete or Close from the page is not a removal; Close forgets a removed one', async () => {
+  write(A, B);
+  await get();
+  await close('aa11');
+  await sleep(700);
+  assert.deepEqual((await get()).map((n) => n.id), ['bb22']);
+  write('');
+  assert.deepEqual((await get()).map((n) => [n.id, n.removed]), [['bb22', true]]);
+  await close('bb22');
+  assert.deepEqual(await get(), []);
+});
+await check('a line that no longer parses counts as removed; Put back mends it, Close takes it away, never two lines with one id', async () => {
+  for (const bad of ['- [x] /p · h1 — first <!-- id:aa11 --> → done: ok', '- /p `h1` <!-- id: aa11 >']) {
+    write(A, B);
+    await get();
+    write(bad, B);
+    assert.deepEqual((await get()).map((n) => [n.id, n.removed]), [['bb22', undefined], ['aa11', true]]);
+    await fetch(`${API}/aa11`, { method: 'POST' });
+    assert.deepEqual(lines(), [A, B]);
+    write(bad, B);
+    await get();
+    await close('aa11');
+    assert.deepEqual(lines(), [B]);
+    assert.deepEqual((await get()).map((n) => n.id), ['bb22']);
+  }
+});
+await check('the next add gives a file with the old header the new one; any other header stays', async () => {
+  const OLD = '<!-- Notes left on the running app with hostnote, one per line: act on each note, then delete its line. -->';
+  const add = () => fetch(API, { method: 'POST', body: JSON.stringify({ page: '/', kind: 'element', selector: 'h1', text: 'x', note: 'n' }) });
+  write(OLD, '', B);
+  await add();
+  const text = fs.readFileSync(file, 'utf8').split('\n');
+  assert.match(text[0], /^<!-- .*no → reply.*" → done: what changed".*" → ask: question".*Never delete a line.* -->$/);
+  assert.deepEqual(text.slice(1, 3), ['', B]);
+  write(OLD.replace('act on', 'look at'), '', B);
+  await add();
+  assert.equal(fs.readFileSync(file, 'utf8').split('\n')[0], OLD.replace('act on', 'look at'));
+});
+await check('another site can neither put a note back nor close one', async () => {
+  for (const method of ['POST', 'DELETE']) assert.equal((await raw('/__hostnote/notes/bb22', { host: `127.0.0.1:${proxy.port}`, origin: 'https://evil.example' }, method)).status, 403);
+});
+await forgetAll();
+fs.rmSync(file, { force: true });
+
 // ---- The notes layer in headless Chrome ----------------------------------------------------
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 if (!fs.existsSync(CHROME)) { console.log('skip the browser checks: no Chrome'); }
@@ -306,10 +387,10 @@ else {
     await send('Page.navigate', { url: base + '/' });
     await sleep(800);
 
-    await check('the page shows its notes: 3 marks, 1 rectangle, "1 note not placed"', async () => {
+    await check('the page shows its notes: 3 marks, 1 rectangle, "5 open" over all pages', async () => {
       assert.equal(await layer(`[...r.querySelectorAll('.mark')].filter(m => m.style.display !== 'none').length`), 3);
       assert.equal(await layer(`r.querySelectorAll('.box').length`), 1);
-      assert.equal(await layer(`r.querySelector('.pill')?.textContent`), '1 note not placed');
+      assert.equal(await layer(`r.querySelector('.pill')?.textContent`), '5 open');
     });
     await check('with every card closed: the text note is underlined, the element note faintly outlined', async () => {
       assert.equal(await layer(`r.querySelector('.card')`), null);
@@ -409,6 +490,7 @@ else {
       assert.equal(await layer(`r.querySelector('.card')`), null);
       assert.equal(fs.readFileSync(file, 'utf8'), before);
     });
+    const dropLines = async (text) => { for (const l of lines()) if (l.includes(text)) await close(parseLine(l).id); await sleep(300); };
     const boxed = (sel) => layer(`(() => { const e = r.querySelector('${sel}'), b = e.getBoundingClientRect(), c = getComputedStyle(e); return { left: b.left, top: b.top, right: b.right, bottom: b.bottom, width: b.width, height: b.height, font: c.font, hidden: e.scrollHeight - e.clientHeight }; })()`);
     const inWindow = (b) => b.left >= 0 && b.top >= 0 && b.right <= 1000 && b.bottom <= 700;
     const LONG = 'The pricing block is hard to scan. '.repeat(12).trim();
@@ -522,8 +604,7 @@ else {
       await js('scrollTo(0, 0)');
       await type('from the button');
       assert.ok(lines().some((l) => /^- \/ · text "Second block" in `div:nth-of-type\(2\)` — from the button/.test(l)), lines().join('\n'));
-      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('\n').filter((l) => !l.includes('from the button')).join('\n'));
-      await sleep(900);
+      await dropLines('from the button');
     });
     await check('"Add note" follows the scroll, goes out of view with its text, sits below at the top edge, goes with the selection', async () => {
       const p = await boxOf('p');
@@ -612,7 +693,6 @@ else {
     const shown = (sel) => layer(`(() => { const e = r.querySelector('${sel}'); if (!e) return null; const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round); })()`);
     const pageBox = (sel) => js(`(() => { const b = document.querySelector('${sel}').getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round); })()`);
     const hintText = () => layer(`r.querySelector('.hint')?.textContent || ''`);
-    const dropLines = async (text) => { fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('\n').filter((l) => !l.includes(text)).join('\n')); await sleep(900); };
     const dragBox = async (x, y) => { await mouse('mousePressed', x, y); await mouse('mouseMoved', x + 60, y + 30); await mouse('mouseMoved', x + 200, y + 90); await mouse('mouseReleased', x + 200, y + 90); await sleep(100); };
     await check('W: a click writes the element, its size and place, and the window; a drag the box; selected text is ignored', async () => {
       await js(`getSelection().selectAllChildren(document.querySelector('p'))`);
@@ -702,12 +782,149 @@ else {
       assert.equal(await hintText(), '');
       await js(`document.getElementById('typing').remove()`);
     });
-    await check('a line deleted on disk goes from the page within a second, no reload', async () => {
+    const pill = () => layer(`r.querySelector('.pill')?.textContent || ''`);
+    const markState = (id) => layer(`(() => { const m = r.querySelector('.mark[data-id="${id}"]'); return m && m.style.display !== 'none' ? [m.dataset.state, getComputedStyle(m.querySelector('path')).fill] : null; })()`);
+    const openMark = async (id) => { await key('Escape', 'Escape'); await click(...await centre(`r.querySelector('.mark[data-id="${id}"]')`)); };
+    const acts = () => layer(`[...r.querySelectorAll('.card .acts button')].map((b) => b.title)`);
+    const act = async (name) => { await click(...await centre(`r.querySelector('.card .${name}')`)); await sleep(400); };
+    const lineOf = (id) => lines().find((l) => l.includes(`id:${id}`));
+    const reply = async (id, text) => { fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(`<!-- id:${id} -->`, `<!-- id:${id} -->${text}`)); await sleep(900); };
+    const rows = () => layer(`[...r.querySelectorAll('.list button')].map((b) => [b.dataset.state, b.querySelector('.text').textContent, b.querySelector('.reply')?.textContent || '', b.querySelector('.meta').textContent])`);
+    const openList = async () => { await key('Escape', 'Escape'); await click(...await centre(`r.querySelector('.pill')`)); await sleep(100); };
+    const inBoth = async (name) => {
+      await shot(name + '.png');
+      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+      await sleep(400);
+      await shot(name + '-dark.png');
+      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+      await sleep(400);
+    };
+    await check('replies on disk, and a line gone, show on the page within a second, no reload: green, blue, grey', async () => {
       await js('window.__stay = 1');
+      const open = lines().length;
+      assert.equal(await pill(), `${open} open`);
+      await reply('e1e1', ' → done: took 24px off <b>both</b> sides');
+      await reply('b1b1', ' → ask: which part of the block feels heavy?');
       fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('\n').filter((l) => !l.includes('id:t1t1')).join('\n'));
       await sleep(900);
       assert.equal(await js('window.__stay'), 1);
-      assert.equal(await layer(`[...r.querySelectorAll('.mark')].filter(m => m.style.display !== 'none').length`), 5);
+      assert.equal(await pill(), `${open - 3} open · 3 to check`);
+      const colours = [];
+      for (const [id, state] of [['e1e1', 'done'], ['b1b1', 'ask'], ['t1t1', 'removed']]) { const [s, c] = await markState(id); assert.equal(s, state); colours.push(c); }
+      assert.equal(new Set(colours).size, 3, colours.join(' '));
+      await inBoth('states');
+    });
+    await check('the pinned card of an answered note: its reply as text, Reopen and Close', async () => {
+      await openMark('e1e1');
+      assert.equal(await layer(`r.querySelector('.card .reply').textContent`), 'Done: took 24px off <b>both</b> sides');
+      assert.deepEqual(await acts(), ['Reopen', 'Close']);
+      await inBoth('card-done');
+      await openMark('b1b1');
+      assert.match(await layer(`r.querySelector('.card .reply').textContent`), /^Question: which part/);
+      await inBoth('card-ask');
+    });
+    await check('Reopen: Escape leaves the reply, Return with the same text takes it away', async () => {
+      await openMark('b1b1');
+      const before = lineOf('b1b1');
+      await act('reopen');
+      await key('Escape', 'Escape');
+      await sleep(200);
+      assert.equal(lineOf('b1b1'), before);
+      await act('reopen');
+      await key('Enter', 'Enter');
+      await sleep(400);
+      assert.equal(lineOf('b1b1'), before.replace(/ → .*/, ''));
+      assert.equal((await markState('b1b1'))[0], 'open');
+      assert.deepEqual(await acts(), ['Delete']);
+      await reply('b1b1', ' → fixed');
+      assert.deepEqual(await acts(), ['Reopen', 'Close'], 'the open card follows the file');
+      await click(...await centre(`r.querySelector('.card .text')`));
+      await type(' now');
+      assert.equal(lineOf('b1b1'), before.replace(/ → .*/, '').replace(' <!--', ' now <!--'));
+    });
+    await check('Close on an answered note removes its line for good', async () => {
+      await openMark('e1e1');
+      await act('close');
+      await sleep(600);
+      assert.equal(lineOf('e1e1'), undefined);
+      assert.equal(await markState('e1e1'), null);
+      assert.ok(!(await get()).some((n) => n.id === 'e1e1'));
+    });
+    await check('a removed note: not editable; Put back appends its line, Close forgets it', async () => {
+      await openMark('t1t1');
+      assert.match(await layer(`r.querySelector('.card .reply').textContent`), /^Removed without a reply$/);
+      assert.deepEqual(await acts(), ['Put back', 'Close']);
+      await inBoth('card-removed');
+      await click(...await centre(`r.querySelector('.card .text')`));
+      assert.equal(await layer(`r.querySelector('.card .edit')`), null);
+      await act('back');
+      assert.ok(lines().at(-1).includes('id:t1t1'));
+      assert.equal((await markState('t1t1'))[0], 'open');
+      // A malformed edit: the line is there, but no longer parses.
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/- \/ · text "Markdown/, '- DONE / text "Markdown'));
+      await sleep(900);
+      assert.equal((await markState('t1t1'))[0], 'removed');
+      await openMark('t1t1');
+      await act('back');
+      assert.equal(lines().filter((l) => l.includes('id:t1t1')).length, 1);
+      assert.equal((await markState('t1t1'))[0], 'open');
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('\n').filter((l) => !l.includes('id:t1t1')).join('\n'));
+      await sleep(900);
+      await openMark('t1t1');
+      await act('close');
+      await sleep(600);
+      assert.equal(await markState('t1t1'), null);
+      assert.ok(!(await get()).some((n) => n.id === 't1t1'));
+    });
+    await check('the list has every note of every page, to check first; a not-placed one opens, edits and deletes', async () => {
+      await reply('o1o1', ' → done: the other page too');
+      await openList();
+      const got = await rows();
+      assert.equal(got.length, lines().length);
+      assert.deepEqual(got[0], ['done', 'another page', '→ the other page too', 'Done · /other']);
+      assert.ok(got.some((r) => r[1] === 'lost one' && r[3] === 'Open · / · not placed'), JSON.stringify(got));
+      assert.ok(inWindow(await boxed('.list')));
+      assert.equal((await boxed('.list .dot')).width, 8);
+      await inBoth('list');
+      const row = (text) => centre(`[...r.querySelectorAll('.list button')].find((b) => b.textContent.includes('${text}'))`);
+      await click(...await row('lost one'));
+      await sleep(200);
+      assert.equal(await layer(`r.querySelector('.list')`), null);
+      assert.ok(inWindow(await boxed('.card')));
+      await click(...await centre(`r.querySelector('.card .text')`));
+      await type(' edited');
+      assert.ok(lineOf('g1g1').includes('lost one edited'));
+      await act('del');
+      assert.equal(lineOf('g1g1'), undefined);
+      await openList();
+      await key('Tab', 'Tab');
+      assert.equal(await layer(`r.activeElement === r.querySelector('.list button')`), true);
+      await key('Escape', 'Escape');
+      assert.equal(await layer(`r.querySelector('.list')`), null);
+    });
+    await check('a row of another page goes there and opens its card; a page off this site does not', async () => {
+      await js('scrollTo(0, 0)');
+      fs.appendFileSync(file, ['- //evil.example/x · `#gone` "x" — off site <!-- id:ev11 -->', '- /.//evil.example/x · `#gone` "x" — dot path <!-- id:ev33 -->', '- javascript:window.__bad=1 · `#gone` "x" — script page <!-- id:ev22 -->', ''].join('\n'));
+      await sleep(900);
+      const row = (text) => centre(`[...r.querySelectorAll('.list button')].find((b) => b.textContent.includes('${text}'))`);
+      for (const text of ['off site', 'script page', 'dot path']) {
+        await openList();
+        await click(...await row(text));
+        await sleep(300);
+        assert.equal(await js('location.origin'), base);
+        assert.equal(await js('window.__bad'), undefined);
+        if (text === 'dot path') { await js(`location.assign('/')`); await sleep(1000); continue; } // a page of this site, if an odd one
+        assert.equal(await layer(`r.querySelector('.card .text').textContent`), text);
+      }
+      await dropLines('ev');
+      await openList();
+      await click(...await row('another page'));
+      await sleep(1000);
+      assert.equal(await js('location.pathname'), '/other');
+      assert.equal(await layer(`r.querySelector('.card.pinned .text')?.textContent`), 'another page');
+      await js(`location.assign('/')`);
+      await sleep(1000);
+      assert.equal(await layer(`r.querySelector('.card')`), null, 'opened once');
     });
     await check('Delete on the card removes the line', async () => {
       await key('KeyN', 'n');
@@ -719,21 +936,64 @@ else {
       assert.ok(lines().some((l) => l.includes('another page')), 'other page kept');
     });
     await check('an element note follows its text when siblings move, and is not placed when it has gone', async () => {
-      const pill = () => layer(`r.querySelector('.pill')?.textContent || ''`);
+      fs.appendFileSync(file, '- / · `main > div:nth-of-type(1)` "Pricing for teams" — tight <!-- id:e2e2 -->\n');
+      await sleep(900);
       const markOf = () => layer(`(() => { const m = [...r.querySelectorAll('.mark')].filter(m => m.style.display !== 'none').map(m => m.getBoundingClientRect().top); return m; })()`);
       await js(`document.querySelector('main').insertAdjacentHTML('afterbegin', '<div>New first block</div>')`);
       await sleep(200);
       const pricingTop = await js(`[...document.querySelectorAll('main div')].find(d => d.textContent === 'Pricing for teams').getBoundingClientRect().top`);
       assert.ok((await markOf()).some((t) => Math.abs(t + 10 - pricingTop) < 2), 'mark on the moved block');
-      assert.equal(await pill(), '1 note not placed');
       await js(`[...document.querySelectorAll('main div')].find(d => d.textContent === 'Pricing for teams').remove()`);
       await sleep(200);
-      assert.equal(await pill(), '2 notes not placed');
+      assert.equal(await markState('e2e2'), null);
+      await openList();
+      assert.ok((await rows()).some((r) => r[1] === 'tight' && r[3].endsWith('not placed')), JSON.stringify(await rows()));
+      await key('Escape', 'Escape');
     });
     await check('a URL change without reload draws that page\'s notes', async () => {
       await js(`history.pushState(null, '', '/other')`);
       await sleep(400);
       assert.equal(await layer(`[...r.querySelectorAll('.mark')].filter(m => m.style.display !== 'none').length`), 1);
+    });
+    await check('the layer works against a 0.2.0 server: W and A save plain notes, replies and unknown endpoints break nothing', async () => {
+      let kept = [];
+      const old = http.createServer(async (req, res) => {
+        const json = (code, v) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(v)); };
+        if (!req.url.startsWith('/__hostnote/')) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(PAGE.replace('</body>', tag + '</body>')); }
+        if (req.url.endsWith('overlay.js')) return res.end(fs.readFileSync('overlay.js'));
+        if (req.url.endsWith('/events')) { res.writeHead(200, { 'content-type': 'text/event-stream' }); return res.write(': hi\n\n'); }
+        let body = ''; for await (const c of req) body += c;
+        const id = req.url.split('/')[3];
+        if (req.method === 'GET') return json(200, kept);
+        if (req.method === 'POST' && !id) { const { kind, selector, text, x, y, w, h, page, note } = JSON.parse(body); const n = { id: 'n' + kept.length, page, kind, selector, text, x, y, w, h, note }; kept.push(n); return json(200, n); }
+        if (req.method === 'PATCH') { const n = kept.find((x) => x.id === id); n.note = JSON.parse(body).note; return json(200, n); }
+        if (req.method === 'DELETE') { kept = kept.filter((x) => x.id !== id); return json(200, { ok: true }); }
+        json(404, { error: 'not found' });
+      });
+      await new Promise((r) => old.listen(0, '127.0.0.1', r));
+      await send('Page.navigate', { url: `http://127.0.0.1:${old.address().port}/` });
+      await sleep(800);
+      assert.equal(await pill(), '');
+      const [x, y] = await pageBox('main > div');
+      await key('KeyW', 'w');
+      await click(x + 10, y + 5);
+      await type('old w');
+      await key('KeyA', 'a');
+      await dragBox(x + 200, y + 200);
+      await type('old a');
+      assert.deepEqual(kept.map((n) => [n.kind, n.note]), [['element', 'old w'], ['box', 'old a']]);
+      assert.equal(await pill(), '2 open');
+      await openMark('n0');
+      await click(...await centre(`r.querySelector('.card .text')`));
+      await type(' more');
+      assert.equal(kept[0].note, 'old w more');
+      await act('del');
+      assert.deepEqual(kept.map((n) => n.id), ['n1']);
+      assert.equal(await pill(), '1 open');
+      await openList();
+      assert.equal((await rows()).length, 1);
+      old.closeAllConnections();
+      old.close();
     });
     ws.close();
   } finally {

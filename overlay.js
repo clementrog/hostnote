@@ -11,6 +11,13 @@
       --bg: #1e1e1e; --sep: rgba(255,255,255,.12); --text: #f2f2f2; --text2: #a0a0a0; }
     .on-dark { --mark: rgba(250,194,71,.55); --lit: rgba(255,199,77,.95); --lines: rgba(26,26,26,.55); --fill: rgba(250,194,71,.08);
       --bg: #fff; --sep: rgba(0,0,0,.1); --text: #1d1d1f; --text2: #6e6e73; }
+    /* What became of a note: open is amber, as above. */
+    [data-state=done] { --mark: rgba(22,163,74,.55); --lit: rgba(22,150,70,.95); --fill: rgba(22,163,74,.08); }
+    [data-state=ask] { --mark: rgba(37,99,235,.60); --lit: rgba(45,110,245,.95); --fill: rgba(37,99,235,.08); }
+    [data-state=removed] { --mark: rgba(110,110,118,.55); --lit: rgba(120,120,128,.95); --fill: rgba(110,110,118,.08); }
+    .on-dark[data-state=done], .on-dark [data-state=done] { --mark: rgba(74,222,128,.55); --lit: rgba(74,222,128,.95); --fill: rgba(74,222,128,.08); }
+    .on-dark[data-state=ask], .on-dark [data-state=ask] { --mark: rgba(96,165,250,.65); --lit: rgba(96,165,250,.95); --fill: rgba(96,165,250,.08); }
+    .on-dark[data-state=removed], .on-dark [data-state=removed] { --mark: rgba(170,170,178,.55); --lit: rgba(180,180,188,.95); --fill: rgba(170,170,178,.08); }
     * { box-sizing: border-box; }
     .ui { font: 13px/1.35 system-ui, -apple-system, sans-serif; }
     .mark { position: fixed; z-index: 1; width: 19px; height: 20px; padding: 3px; pointer-events: auto; cursor: pointer; }
@@ -34,10 +41,14 @@
     .card::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; background: var(--mark); }
     .card .text { cursor: text; }
     .card .text, textarea { min-height: 0; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; }
-    .card .acts { display: flex; flex: none; justify-content: flex-end; margin: 3px -5px 0 0; }
-    .card .acts button { all: unset; padding: 4px; border-radius: 4px; color: var(--text2); cursor: pointer; }
+    .card[data-state=removed] .text { cursor: default; }
+    .card .reply { flex: none; max-height: 40vh; margin-top: 6px; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text2); }
+    .card .reply b { color: var(--text); font-weight: 600; }
+    .dot { display: inline-block; flex: none; width: 8px; height: 8px; margin-right: 6px; border-radius: 4px; background: var(--lit); }
+    .card .acts { display: flex; flex: none; justify-content: flex-end; gap: 4px; margin: 3px -5px 0 0; }
+    .card .acts button { all: unset; display: flex; align-items: center; gap: 5px; padding: 4px; border-radius: 4px; font-size: 12px; line-height: 14px; color: var(--text2); cursor: pointer; }
     .card .acts button:hover { color: var(--text); background: var(--sep); }
-    .card .acts button:focus-visible { outline: 2px solid var(--lit); }
+    button:focus-visible { outline: 2px solid var(--lit) !important; }
     .card .acts svg { display: block; }
     .field { position: fixed; z-index: 2; display: flex; flex-direction: column; width: 320px; max-height: calc(100vh - 8px); padding: 5px 8px; background: var(--bg); color: var(--text); border: 1px solid var(--sep);
       border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); pointer-events: auto; }
@@ -53,9 +64,18 @@
     .hint { position: fixed; z-index: 2; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 4px 10px; background: var(--bg); color: var(--text2);
       border: 1px solid var(--sep); border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); white-space: nowrap; pointer-events: none; }
     .hint b { color: var(--text); font-weight: 600; }
-    .pill { position: fixed; right: 12px; bottom: 12px; padding: 3px 9px; border-radius: 10px; background: var(--mark);
+    .pill { all: unset; position: fixed; right: 12px; bottom: 12px; padding: 3px 9px; border-radius: 10px; background: var(--mark);
       color: rgba(0,0,0,.75); font-size: 12px; pointer-events: auto; cursor: pointer; }
     .pill:hover { background: var(--lit); }
+    .list { position: fixed; z-index: 3; right: 12px; bottom: 42px; width: 400px; max-width: calc(100vw - 24px); max-height: min(560px, calc(100vh - 54px)); padding: 5px;
+      overflow: auto; overscroll-behavior: contain; background: var(--bg); color: var(--text); border: 1px solid var(--sep); border-radius: 8px;
+      box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); pointer-events: auto; }
+    .list button { all: unset; box-sizing: border-box; display: flex; align-items: baseline; width: 100%; padding: 7px 8px; border-radius: 5px; cursor: pointer; }
+    .list button:hover { background: var(--sep); }
+    .list button > :last-child { flex: 1; min-width: 0; }
+    .list .text, .list .reply { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+    .list .reply, .list .meta { color: var(--text2); }
+    .list .meta { margin-top: 1px; font-size: 11px; overflow-wrap: anywhere; }
   `;
   // The mark: a bubble with lines (a note), a frame (layout) or a plus (add).
   const GLYPHS = {
@@ -65,8 +85,13 @@
   };
   const markSvg = (flag) => '<svg width="13" height="14" viewBox="0 0 13 14"><path d="M3 0h7a3 3 0 0 1 3 3v4a3 3 0 0 1-3 3H3a3 3 0 0 1-3-3V3a3 3 0 0 1 3-3z"/>' +
     `<path d="M3 9.5V13L7 9.5z"/>${GLYPHS[flag] || GLYPHS.note}</svg>`;
-  const TRASH_SVG = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">' +
-    '<path d="M1.5 3.5h11M5 3.5v-2h4v2M2.8 3.5l.6 9h7.2l.6-9M5.6 6v4M8.4 6v4"/></svg>';
+  const icon = (path) => `<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+  const ICONS = {
+    del: icon('M1.5 3.5h11M5 3.5v-2h4v2M2.8 3.5l.6 9h7.2l.6-9M5.6 6v4M8.4 6v4'),
+    close: icon('M2 7.5l3.5 3.5L12 3.5'),
+    reopen: icon('M2.2 2v3.3h3.3M2.5 5.2A5 5 0 1 1 2 8'),
+    back: icon('M5 2.5L2 5.5l3 3M2 5.5h6.5a3.2 3.2 0 0 1 0 6.4H6'),
+  };
 
   const host = document.createElement('hostnote-layer');
   host.setAttribute('style', 'all: initial; position: fixed; inset: 0; pointer-events: none; z-index: 2147483647;');
@@ -114,7 +139,7 @@
     for (const [lr, lg, lb, a] of layers.reverse()) { r += (lr - r) * a; g += (lg - g) * a; b += (lb - b) * a; }
     return 0.299 * r + 0.587 * g + 0.114 * b < 128;
   }
-  const tone = (el, dark) => el.classList.toggle('on-dark', dark);
+  const tone = (el, dark, state) => { el.classList.toggle('on-dark', dark); if (state) el.dataset.state = state; };
   const pageDark = () => isDark(document.body || document.documentElement);
 
   // ---- Anchors --------------------------------------------------------------------------------
@@ -274,8 +299,12 @@
   // ---- State ------------------------------------------------------------------------------
 
   let notes = [];
+  // The agent's reply answers a note; one that starts with "ask:" is a question.
+  const stateOf = (n) => (n.removed ? 'removed' : !n.reply ? 'open' : /^ask\s*:/i.test(n.reply) ? 'ask' : 'done');
+  const replyOf = (n) => (n.reply || '').replace(/^(ask|done)\s*:\s*/i, '');
+  const labelOf = (n) => ({ open: 'Open', ask: 'Question', done: 'Done', removed: n.reply ? 'Removed' : 'Removed without a reply' })[stateOf(n)];
   const drawn = new Map(); // id → { mark, outline, box, at }
-  let card = null; // { id, el, pinned, edit (the textarea while its text is edited) }
+  let card = null; // { id, el, pinned, shown (the note as drawn), reveal (scroll to it once placed), edit (the textarea while its text is edited) }
   let field = null; // { el, input, pending, anchor, spot, above }
   let pick = null; // 'note', 'layout' or 'add' while picking a place
   let gesture = null; // { x, y, dragging }
@@ -284,9 +313,13 @@
   let selectedOn = null; // the path the selection was made on
   let swallow = false;
   let hoverOutline = null, dragBox = null, hint = null;
-  let pill = null, unplaced = [], unplacedAt = 0;
+  let pill = null, unplaced = [];
+  let list = null; // every note, open above the pill: { el, shown }
   let current = null; // the note Next/Previous went to last
   let page = location.pathname;
+
+  // The note to open on the page a row of the list went to.
+  const WANTED = 'hostnote-open';
 
   async function load() {
     try {
@@ -296,7 +329,12 @@
     // An open card follows the file: gone when its line is, its new text when edited.
     const shown = card && notes.find((n) => n.id === card.id);
     if (card && !shown) hideCard();
-    else if (shown && !card.edit) card.el.querySelector('.text').textContent = shown.note;
+    else if (shown) fillCard();
+    const wanted = sessionStorage.getItem(WANTED);
+    if (wanted) {
+      sessionStorage.removeItem(WANTED);
+      openNote(wanted, true);
+    }
     schedule();
   }
 
@@ -330,12 +368,13 @@
       place(d.mark, spot.x, spot.y);
       const lit = card?.id === n.id || !!d.hover;
       d.mark.classList.toggle('lit', lit);
-      tone(d.mark, d.dark);
-      if (d.box) { d.box.style.display = ''; placeRect(d.box, at.rect); d.box.classList.toggle('lit', lit); tone(d.box, d.dark); }
+      const state = stateOf(n);
+      tone(d.mark, d.dark, state);
+      if (d.box) { d.box.style.display = ''; placeRect(d.box, at.rect); d.box.classList.toggle('lit', lit); tone(d.box, d.dark, state); }
       // What the note is on stays shown with its card closed: a faint outline, an underline.
-      if (d.outline) { d.outline.style.display = ''; placeRect(d.outline, at.rect); d.outline.classList.toggle('faint', !lit); tone(d.outline, d.dark); }
+      if (d.outline) { d.outline.style.display = ''; placeRect(d.outline, at.rect); d.outline.classList.toggle('faint', !lit); tone(d.outline, d.dark, state); }
       if (d.lines) {
-        drawLines(d.lines, at.lines, lit, d.dark);
+        drawLines(d.lines, at.lines, lit, d.dark, state);
       }
     }
     drawPill();
@@ -352,12 +391,17 @@
         tone(field.shape, dark);
       }
     }
+    if (card?.reveal && drawn.get(card.id)?.at) {
+      card.reveal = false;
+      scrollToNote(drawn.get(card.id));
+      schedule();
+    }
     if (card) placeCard();
     if (hint) tone(hint, pageDark());
     drawAdd();
   }
 
-  function drawLines(lines, rects, lit, dark) {
+  function drawLines(lines, rects, lit, dark, state) {
     while (lines.length < rects.length) lines.push(div('line'));
     while (lines.length > rects.length) lines.pop().remove();
     rects.forEach((r, i) => {
@@ -366,7 +410,7 @@
       place(l, r.left, r.bottom - 1);
       l.style.width = r.width + 'px';
       l.classList.toggle('lit', lit);
-      tone(l, dark);
+      tone(l, dark, state);
     });
   }
 
@@ -386,19 +430,69 @@
   function place(el, x, y) { el.style.left = x + 'px'; el.style.top = y + 'px'; }
   function placeRect(el, r) { place(el, r.left, r.top); el.style.width = r.width + 'px'; el.style.height = r.height + 'px'; }
 
+  // How many notes are open, and how many wait for a look, over every page.
   function drawPill() {
-    if (!unplaced.length) { pill?.remove(); pill = null; return; }
+    if (!notes.length) { pill?.remove(); pill = null; closeList(); return; }
     if (!pill) {
-      pill = div('pill');
+      pill = document.createElement('button');
+      pill.className = 'pill';
+      ui.appendChild(pill);
       pill.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (!unplaced.length) return;
-        unplacedAt = (unplacedAt + (card && unplaced.some((n) => n.id === card.id) ? 1 : 0)) % unplaced.length;
-        showCard(unplaced[unplacedAt].id, true);
+        if (list) return closeList();
+        hideCard();
+        list = { el: div('list') };
+        draw();
       });
     }
-    pill.textContent = unplaced.length === 1 ? '1 note not placed' : `${unplaced.length} notes not placed`;
+    const open = notes.filter((n) => stateOf(n) === 'open').length, check = notes.length - open;
+    pill.textContent = [open && `${open} open`, check && `${check} to check`].filter(Boolean).join(' · ');
     tone(pill, pageDark());
+    if (list) drawList();
+  }
+
+  const ORDER = ['ask', 'removed', 'done', 'open'];
+
+  function drawList() {
+    tone(list.el, pageDark());
+    const rows = notes.map((n) => ({ id: n.id, state: stateOf(n), note: n.note, reply: replyOf(n),
+      meta: [labelOf(n), n.page, unplaced.includes(n) && 'not placed'].filter(Boolean).join(' · ') }))
+      .sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
+    // Made again only when a row changed: it keeps its scroll and focus.
+    const shown = JSON.stringify(rows);
+    if (list.shown === shown) return;
+    list.shown = shown;
+    list.el.replaceChildren();
+    for (const r of rows) {
+      const row = document.createElement('button');
+      row.dataset.state = r.state;
+      div('dot', row);
+      const body = div('', row);
+      div('text', body).textContent = r.note;
+      if (r.reply) div('reply', body).textContent = '→ ' + r.reply;
+      div('meta', body).textContent = r.meta;
+      row.addEventListener('click', (e) => { e.stopPropagation(); openNote(r.id); });
+      list.el.appendChild(row);
+    }
+  }
+
+  function closeList() { list?.el.remove(); list = null; }
+
+  // A note's card, on its page: there first when it is another one.
+  function openNote(id, arrived) {
+    const n = notes.find((x) => x.id === id);
+    if (!n) return;
+    closeList();
+    const url = URL.canParse(n.page, location.origin) && new URL(n.page, location.origin);
+    // The page is text from the file: never off to another site.
+    if (!arrived && url && url.origin === location.origin && url.pathname !== location.pathname ) {
+      sessionStorage.setItem(WANTED, id);
+      location.assign(url.href); // the URL that was checked: its path alone may start with //
+      return;
+    }
+    hideCard();
+    showCard(id, true);
+    card.reveal = true;
   }
 
   // ---- The card ---------------------------------------------------------------------------
@@ -413,35 +507,68 @@
     if (card?.id !== id) {
       hideCard();
       const el = div('card');
-      const text = div('text', el);
-      text.textContent = n.note;
-      text.addEventListener('click', (e) => { e.stopPropagation(); editCard(); });
-      const del = document.createElement('button');
-      del.className = 'del';
-      del.title = 'Delete';
-      del.setAttribute('aria-label', 'Delete');
-      del.innerHTML = TRASH_SVG;
-      del.addEventListener('click', async (e) => {
-        e.stopPropagation();
-        hideCard();
-        notes = notes.filter((x) => x.id !== id);
-        schedule();
-        await fetch(`${API}/notes/${id}`, { method: 'DELETE' }).catch(() => {});
-        load();
-      });
-      div('acts', el).appendChild(del);
       el.addEventListener('mouseenter', cancelHide);
       el.addEventListener('mouseleave', laterHide);
       card = { id, el, pinned };
+      fillCard();
     }
+    if (pinned) closeList();
     card.pinned = card.pinned || pinned;
     placeCard();
     schedule();
   }
 
+  // The card's text, the reply under it, and what can be done about it.
+  function fillCard() {
+    const c = card;
+    const n = notes.find((x) => x.id === c.id);
+    const shown = JSON.stringify(n);
+    if (!n || c.edit || c.shown === shown) return;
+    c.shown = shown;
+    const state = stateOf(n);
+    c.el.replaceChildren();
+    c.el.dataset.state = state;
+    const text = div('text', c.el);
+    text.textContent = n.note;
+    if (state !== 'removed') text.addEventListener('click', (e) => { e.stopPropagation(); editCard(); });
+    if (state !== 'open') {
+      const reply = div('reply', c.el);
+      div('dot', reply);
+      reply.appendChild(document.createElement('b')).textContent = labelOf(n);
+      if (n.reply) reply.append(': ' + replyOf(n));
+    }
+    const acts = div('acts', c.el);
+    const button = (name, label, does) => {
+      const b = document.createElement('button');
+      b.className = name;
+      b.title = label;
+      b.setAttribute('aria-label', label);
+      b.innerHTML = ICONS[name];
+      if (name !== 'del') b.append(label);
+      b.addEventListener('click', (e) => { e.stopPropagation(); does(); });
+      acts.appendChild(b);
+    };
+    const close = async () => {
+      hideCard();
+      notes = notes.filter((x) => x.id !== n.id);
+      schedule();
+      await fetch(`${API}/notes/${n.id}`, { method: 'DELETE' }).catch(() => {});
+      load();
+    };
+    if (state === 'open') return button('del', 'Delete', close);
+    if (state === 'removed') {
+      button('back', 'Put back', async () => {
+        await fetch(`${API}/notes/${n.id}`, { method: 'POST' }).catch(() => {});
+        load();
+      });
+    } else button('reopen', 'Reopen', editCard);
+    button('close', 'Close', close);
+  }
+
   function hideCard() { cancelHide(); card?.el.remove(); card = null; schedule(); }
 
-  // The card's text becomes a field of the same size: Return saves, Escape or a click elsewhere cancels.
+  // The card's text becomes a field of the same size: Return saves, Escape or a click elsewhere
+  // cancels. Saving an answered note opens it again, even with the same text.
   function editCard() {
     const n = card && notes.find((x) => x.id === card.id);
     if (!n || card.edit) return;
@@ -463,21 +590,22 @@
       c.edit = null;
       input.remove();
       text.style.display = '';
+      if (card === c) fillCard();
       schedule();
     };
     oneLineField(input, async () => {
       const note = oneLine(input.value);
       end();
       // Empty keeps the old text: no note is deleted by accident.
-      if (!note || note === n.note) return;
+      if (!note || (note === n.note && !n.reply)) return;
       try {
         const res = await fetch(`${API}/notes/${n.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ note }) });
         if (res.ok) {
           const saved = await res.json();
           const i = notes.findIndex((x) => x.id === n.id);
           if (i >= 0) notes[i] = saved;
-          if (card === c) text.textContent = saved.note;
-        } else if (res.status === 404 && card === c) text.textContent = 'This note has gone from the notes file.';
+          if (card === c) fillCard();
+        } else if (res.status === 404 && card === c) { text.textContent = 'This note has gone from the notes file.'; c.shown = null; }
       } catch {}
       schedule();
     }, end);
@@ -680,6 +808,7 @@
 
   function setPick(mode) {
     pick = mode;
+    closeList();
     hoverOutline?.remove();
     hoverOutline = null;
     hint?.remove();
@@ -732,12 +861,16 @@
     } else i = (i + step + placed.length) % placed.length;
     const d = placed[i];
     current = d.note.id;
-    if (d.note.kind !== 'box') d.at.el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    const r = resolve(d.note)?.rect;
-    if (r && (r.top < 0 || r.bottom > innerHeight)) scrollBy(0, r.top - innerHeight / 3);
+    scrollToNote(d);
     hideCard();
     draw();
     showCard(d.note.id, true);
+  }
+
+  function scrollToNote(d) {
+    if (d.note.kind !== 'box') d.at.el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const r = resolve(d.note)?.rect;
+    if (r && (r.top < 0 || r.bottom > innerHeight)) scrollBy(0, r.top - innerHeight / 3);
   }
 
   // ---- Events -----------------------------------------------------------------------------
@@ -763,12 +896,12 @@
       else setPick(MODES[k]);
       return;
     }
-    // Tab goes to a pinned card's buttons; Return and Space press the one with the focus.
-    if (card?.pinned && (ours(e) ? ['Tab', 'Enter', ' '].includes(e.key) : e.key === 'Tab' && !typing(e))) {
-      e.stopImmediatePropagation();
-      if (!ours(e)) { e.preventDefault(); card.el.querySelector('button').focus(); }
-      return;
-    }
+    // Return, Space and Tab on a button of ours are its own; Tab from the page goes to the pinned
+    // card's buttons or the list's rows.
+    if (ours(e) && ['Tab', 'Enter', ' '].includes(e.key)) { e.stopImmediatePropagation(); return; }
+    const panel = card?.pinned ? card.el : list?.el;
+    if (panel && e.key === 'Tab' && !typing(e)) { stop(e); panel.querySelector('button').focus(); return; }
+    if (e.key === 'Escape' && list) { stop(e); closeList(); return; }
     if (e.key === 'Escape' && pick) { stop(e); setPick(null); return; }
     if (card?.pinned && !['Shift', 'Alt', 'Meta', 'Control', 'CapsLock'].includes(e.key)) hideCard();
   }, true);
@@ -776,6 +909,7 @@
   addEventListener('pointerdown', (e) => {
     if (ours(e)) return;
     if (card?.pinned) hideCard();
+    closeList();
     if (e.button === 0) { pressing = true; schedule(); }
     const alt = e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey;
     if (e.button !== 0 || !(pick || alt)) return;
