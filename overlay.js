@@ -25,17 +25,22 @@
     .line.lit { background: var(--lit); }
     .box { position: fixed; border: 1.5px solid var(--mark); border-radius: 3px; background: var(--fill); pointer-events: none; }
     .box.lit { border-color: var(--lit); }
-    .card { position: fixed; z-index: 2; max-width: 360px; padding: 7px 10px 8px 10px; background: var(--bg); color: var(--text);
-      border: 1px solid var(--sep); border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.12), 0 1px 3px rgba(0,0,0,.08); pointer-events: auto; }
+    .card { position: fixed; z-index: 2; display: flex; flex-direction: column; max-width: min(360px, calc(100vw - 8px)); max-height: calc(100vh - 8px);
+      padding: 7px 10px 5px 10px; background: var(--bg); color: var(--text); border: 1px solid var(--sep); border-radius: 6px;
+      box-shadow: 0 4px 16px rgba(0,0,0,.12), 0 1px 3px rgba(0,0,0,.08); pointer-events: auto; }
+    .card.pinned { width: 420px; max-width: calc(100vw - 8px); padding: 10px 14px 7px 16px; font-size: 15px; line-height: 1.45; }
     .card::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; background: var(--mark); }
-    .card .text { max-width: 340px; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
-    .card .del { all: unset; display: block; margin-top: 4px; font-size: 11px; color: var(--text2); cursor: pointer; }
-    .card .del:hover { color: var(--text); }
-    .field { position: fixed; z-index: 2; width: 320px; padding: 5px 8px; background: var(--bg); color: var(--text); border: 1px solid var(--sep);
+    .card .text { cursor: text; }
+    .card .text, textarea { min-height: 0; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .card .acts { display: flex; flex: none; justify-content: flex-end; margin: 3px -5px 0 0; }
+    .card .acts button { all: unset; padding: 4px; border-radius: 4px; color: var(--text2); cursor: pointer; }
+    .card .acts button:hover { color: var(--text); background: var(--sep); }
+    .card .acts button:focus-visible { outline: 2px solid var(--lit); }
+    .card .acts svg { display: block; }
+    .field { position: fixed; z-index: 2; display: flex; flex-direction: column; width: 320px; max-height: calc(100vh - 8px); padding: 5px 8px; background: var(--bg); color: var(--text); border: 1px solid var(--sep);
       border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); pointer-events: auto; }
-    .field input, .card .edit { all: unset; display: block; width: 100%; font: inherit; color: var(--text); }
-    .card .edit { width: 320px; }
-    .field input::placeholder { color: var(--text2); }
+    textarea { display: block; width: 100%; margin: 0; padding: 0; border: 0; outline: 0; resize: none; background: none; font: inherit; color: var(--text); }
+    textarea::placeholder { color: var(--text2); }
     .add { position: fixed; z-index: 2; display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: var(--bg); color: var(--text);
       border: 1px solid var(--sep); border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08);
       white-space: nowrap; pointer-events: auto; cursor: pointer; user-select: none; -webkit-user-select: none; }
@@ -49,6 +54,9 @@
   `;
   const MARK_SVG = '<svg width="13" height="14" viewBox="0 0 13 14"><path d="M3 0h7a3 3 0 0 1 3 3v4a3 3 0 0 1-3 3H3a3 3 0 0 1-3-3V3a3 3 0 0 1 3-3z"/>' +
     '<path d="M3 9.5V13L7 9.5z"/><rect x="3" y="3" width="7" height="1"/><rect x="3" y="6" width="5" height="1"/></svg>';
+
+  const TRASH_SVG = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M1.5 3.5h11M5 3.5v-2h4v2M2.8 3.5l.6 9h7.2l.6-9M5.6 6v4M8.4 6v4"/></svg>';
 
   const host = document.createElement('hostnote-layer');
   host.setAttribute('style', 'all: initial; position: fixed; inset: 0; pointer-events: none; z-index: 2147483647;');
@@ -220,8 +228,8 @@
 
   let notes = [];
   const drawn = new Map(); // id → { mark, outline, box, at }
-  let card = null; // { id, el, pinned, edit (the input while its text is edited) }
-  let field = null; // { el, input, pending, anchor }
+  let card = null; // { id, el, pinned, edit (the textarea while its text is edited) }
+  let field = null; // { el, input, pending, anchor, spot, above }
   let pick = false;
   let gesture = null; // { x, y, dragging }
   let pressing = false; // the mouse is down on the page: a selection may be under way
@@ -285,6 +293,7 @@
     }
     drawPill();
     if (field) {
+      placeField();
       const dark = isDark(field.anchor);
       tone(field.el, dark);
       if (field.range) drawLines(field.lines, lineRects(field.range), true, dark);
@@ -361,7 +370,9 @@
       text.addEventListener('click', (e) => { e.stopPropagation(); editCard(); });
       const del = document.createElement('button');
       del.className = 'del';
-      del.textContent = 'Delete';
+      del.title = 'Delete';
+      del.setAttribute('aria-label', 'Delete');
+      del.innerHTML = TRASH_SVG;
       del.addEventListener('click', async (e) => {
         e.stopPropagation();
         hideCard();
@@ -370,7 +381,7 @@
         await fetch(`${API}/notes/${id}`, { method: 'DELETE' }).catch(() => {});
         load();
       });
-      el.appendChild(del);
+      div('acts', el).appendChild(del);
       el.addEventListener('mouseenter', cancelHide);
       el.addEventListener('mouseleave', laterHide);
       card = { id, el, pinned };
@@ -382,7 +393,7 @@
 
   function hideCard() { cancelHide(); card?.el.remove(); card = null; schedule(); }
 
-  // The card's text becomes a one-line field: Return saves, Escape or a click elsewhere cancels.
+  // The card's text becomes a field of the same size: Return saves, Escape or a click elsewhere cancels.
   function editCard() {
     const n = card && notes.find((x) => x.id === card.id);
     if (!n || card.edit) return;
@@ -390,13 +401,15 @@
     c.pinned = true;
     cancelHide();
     const text = c.el.querySelector('.text');
-    const input = document.createElement('input');
+    const input = document.createElement('textarea');
     input.className = 'edit';
     input.spellcheck = true;
     input.value = n.note;
+    c.edit = input;
+    placeCard(); // pinned, so the field opens on the text as it wraps there
+    const scrolled = text.scrollTop;
     text.style.display = 'none';
     text.after(input);
-    c.edit = input;
     const end = () => {
       if (c.edit !== input) return;
       c.edit = null;
@@ -422,12 +435,16 @@
     }, end);
     input.focus({ preventScroll: true });
     input.setSelectionRange(input.value.length, input.value.length);
+    placeCard();
+    input.scrollTop = scrolled;
     schedule();
   }
 
   function placeCard() {
     const d = drawn.get(card.id);
     let anchor;
+    card.el.classList.toggle('pinned', card.pinned);
+    if (card.edit) grow(card.edit);
     tone(card.el, d?.at ? d.dark : pageDark());
     if (d?.at) anchor = d.mark.getBoundingClientRect();
     else if (pill) anchor = pill.getBoundingClientRect();
@@ -436,12 +453,17 @@
     const x = Math.min(Math.max(anchor.left + anchor.width / 2 - 16, 4), innerWidth - w - 4);
     let y = anchor.top - h - 2;
     if (y < 4) y = anchor.bottom + 2;
-    place(card.el, x, y);
+    place(card.el, x, Math.max(4, Math.min(y, innerHeight - h - 4)));
   }
 
   // ---- The note field ---------------------------------------------------------------------
 
-  // A one-line input of ours: pasted line breaks become spaces, the page hears none of its keys,
+  function grow(input) {
+    input.style.height = '0';
+    input.style.height = input.scrollHeight + 'px';
+  }
+
+  // A field of ours for one line of text, which wraps and grows: pasted line breaks become spaces, the page hears none of its keys,
   // Return calls enter, Escape and a click elsewhere call cancel.
   function oneLineField(input, enter, cancel) {
     input.addEventListener('paste', (e) => {
@@ -449,12 +471,14 @@
       if (text == null) return;
       e.preventDefault();
       input.setRangeText(text.replace(/\s*[\r\n]+\s*/g, ' '), input.selectionStart, input.selectionEnd, 'end');
+      schedule();
     });
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); enter(); }
       else if (e.key === 'Escape') { e.preventDefault(); cancel(); }
     });
+    input.addEventListener('input', schedule);
     for (const type of ['keyup', 'keypress', 'input']) input.addEventListener(type, (e) => e.stopPropagation());
     input.addEventListener('blur', cancel);
   }
@@ -462,20 +486,28 @@
   function openField(pending, spot, anchor, range) {
     closeField();
     const el = div('field');
-    const input = document.createElement('input');
+    const input = document.createElement('textarea');
+    input.rows = 1;
     input.placeholder = 'Note for the agent';
     input.spellcheck = true;
     el.appendChild(input);
-    const f = { el, input, pending, anchor, range, lines: [], done: false };
+    const f = { el, input, pending, anchor, spot, range, lines: [], done: false };
     field = f;
     tone(el, isDark(anchor));
-    const w = 320, h = el.offsetHeight || 30;
-    let y = spot.bottom + 6;
-    if (y + h > innerHeight - 4) y = Math.max(4, spot.top - h - 6);
-    place(el, Math.min(Math.max(spot.left, 4), innerWidth - w - 4), y);
+    f.above = spot.bottom + 6 + el.offsetHeight > innerHeight - 4;
+    placeField();
     oneLineField(input, () => submit(f), () => { if (field === f) closeField(); });
     input.focus({ preventScroll: true });
     schedule();
+  }
+
+  // It opens below its spot, or above when there is no room, and grows away from it.
+  function placeField() {
+    const { el, spot, above, input } = field;
+    grow(input);
+    const w = el.offsetWidth, h = el.offsetHeight;
+    const y = above ? spot.top - h - 6 : spot.bottom + 6;
+    place(el, Math.max(4, Math.min(spot.left, innerWidth - w - 4)), Math.max(4, Math.min(y, innerHeight - h - 4)));
   }
 
   function closeField() {
@@ -656,6 +688,12 @@
       if (field) return;
       if (e.code === 'KeyC') addNote();
       else go(e.shiftKey ? -1 : 1);
+      return;
+    }
+    // Tab goes to a pinned card's buttons; Return and Space press the one with the focus.
+    if (card?.pinned && (ours(e) ? ['Tab', 'Enter', ' '].includes(e.key) : e.key === 'Tab' && !typing(e))) {
+      e.stopImmediatePropagation();
+      if (!ours(e)) { e.preventDefault(); card.el.querySelector('button').focus(); }
       return;
     }
     if (e.key === 'Escape' && pick) { stop(e); setPick(false); return; }

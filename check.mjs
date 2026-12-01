@@ -275,7 +275,7 @@ else {
     const layer = (expr) => js(`(() => { const r = document.querySelector('hostnote-layer').shadowRoot; return ${expr}; })()`);
     const ALT = 1, META = 4;
     const key = async (code, k, modifiers = 0) => {
-      const vk = code.startsWith('Key') ? code.charCodeAt(3) : { Enter: 13, Escape: 27 }[code];
+      const vk = code.startsWith('Key') ? code.charCodeAt(3) : { Enter: 13, Escape: 27, Tab: 9, Space: 32 }[code];
       await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', code, key: k, windowsVirtualKeyCode: vk, modifiers });
       await send('Input.dispatchKeyEvent', { type: 'keyUp', code, key: k, windowsVirtualKeyCode: vk, modifiers });
     };
@@ -400,11 +400,74 @@ else {
       assert.equal(await layer(`r.querySelector('.card')`), null);
       assert.equal(fs.readFileSync(file, 'utf8'), before);
     });
+    const boxed = (sel) => layer(`(() => { const e = r.querySelector('${sel}'), b = e.getBoundingClientRect(), c = getComputedStyle(e); return { left: b.left, top: b.top, right: b.right, bottom: b.bottom, width: b.width, height: b.height, font: c.font, hidden: e.scrollHeight - e.clientHeight }; })()`);
+    const inWindow = (b) => b.left >= 0 && b.top >= 0 && b.right <= 1000 && b.bottom <= 700;
+    const LONG = 'The pricing block is hard to scan. '.repeat(12).trim();
+    const setNote = async (text) => { fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/— [^—]* <!-- id:t1t1 -->/, `— ${text} <!-- id:t1t1 -->`)); await sleep(700); };
+    await check('a long note: compact on hover; pinned it is larger, whole, and the same size while edited', async () => {
+      await setNote(LONG);
+      const [x, y] = await centre(`r.querySelector('.mark[data-id="t1t1"]')`);
+      await mouse('mouseMoved', x, y);
+      await sleep(100);
+      assert.ok((await boxed('.card')).width <= 360 && (await boxed('.card .text')).font.includes('13px'));
+      await shot('hover-long.png');
+      await click(x, y);
+      const card = await boxed('.card'), text = await boxed('.card .text');
+      assert.equal(card.width, 420);
+      assert.ok(text.font.includes('15px'), text.font);
+      assert.ok(text.hidden <= 0 && text.height > 100 && inWindow(card), JSON.stringify([card, text]));
+      await shot('pinned-long.png');
+      await click(...await centre(`r.querySelector('.card .text')`));
+      const edit = await boxed('.card .edit');
+      assert.ok(edit.hidden <= 0, 'all lines shown while editing');
+      for (const k of ['left', 'top', 'width', 'height', 'font']) assert.equal(edit[k], text[k], k);
+      await shot('edit-long.png');
+      await send('Input.insertText', { text: ' And one more line of text, long enough to wrap once more.' });
+      await sleep(100);
+      const grown = await boxed('.card .edit');
+      assert.ok(grown.height > edit.height && grown.hidden <= 0, 'grows');
+      await js(`(() => { const i = document.querySelector('hostnote-layer').shadowRoot.querySelector('.edit'); const d = new DataTransfer(); d.setData('text', ' a\\n b'); i.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); })()`);
+      assert.ok((await layer(`r.querySelector('.card .edit').value`)).endsWith('once more. a b'));
+      await key('Escape', 'Escape');
+      assert.ok(lines().some((l) => l.includes(`— ${LONG} <!--`)), 'Escape kept the note');
+    });
+    await check('a note taller than the window scrolls inside its card, which stays in the window', async () => {
+      await setNote(LONG.repeat(12));
+      for (const sel of ['.card .text', '.card .edit']) {
+        const b = await boxed('.card');
+        assert.ok(inWindow(b) && b.height > 600, JSON.stringify(b));
+        assert.ok((await boxed(sel)).hidden > 100, sel);
+        assert.ok(inWindow(await boxed('.card .del')), 'Delete in sight');
+        if (sel === '.card .text') await click(...await centre(`r.querySelector('.card .text')`));
+      }
+      await key('Escape', 'Escape');
+      await key('Escape', 'Escape');
+      await setNote('shorter titlecn now');
+    });
+    await check('Tab reaches Delete, a trash icon; another Escape closes the card', async () => {
+      await click(...await centre(`r.querySelector('.mark[data-id="t1t1"]')`));
+      await key('Tab', 'Tab');
+      assert.deepEqual(await layer(`(() => { const d = r.activeElement; return [d.className, d.title, d.getAttribute('aria-label'), d.textContent, !!d.querySelector('svg')]; })()`), ['del', 'Delete', 'Delete', '', true]);
+      await key('Escape', 'Escape');
+      assert.equal(await layer(`r.querySelector('.card')`), null);
+    });
+    await check('the new-note field grows with its text', async () => {
+      await mouse('mousePressed', 500, 650, ALT);
+      await mouse('mouseReleased', 500, 650, ALT);
+      await sleep(100);
+      const one = await boxed('.field');
+      await send('Input.insertText', { text: LONG });
+      await sleep(100);
+      const all = await boxed('.field');
+      assert.ok(all.height > one.height + 50 && (await boxed('.field textarea')).hidden <= 0 && inWindow(all), JSON.stringify([one, all]));
+      await shot('field-long.png');
+      await key('Escape', 'Escape');
+    });
     await check('select text, C, type, Return: a note on that text', async () => {
       await js(`(() => { const t = document.querySelector('p').firstChild; const r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 4); getSelection().removeAllRanges(); getSelection().addRange(r); })()`);
       await key('KeyC', 'c');
       await sleep(100);
-      assert.equal(await layer(`r.querySelector('.field input')?.placeholder`), 'Note for the agent');
+      assert.equal(await layer(`r.querySelector('.field textarea')?.placeholder`), 'Note for the agent');
       assert.equal(await layer(`getComputedStyle(r.querySelector('.field')).backgroundColor`), 'rgb(30, 30, 30)');
       await type('say more');
       assert.ok(lines().some((l) => /^- \/ · text "Some" in `p` — say more <!-- id:\w+ -->$/.test(l)), lines().join('\n'));
@@ -439,7 +502,7 @@ else {
       await sleep(150);
       assert.deepEqual(await js('window.__heard'), []);
       assert.equal(await addBtn(), null);
-      assert.ok(await layer(`r.activeElement === r.querySelector('.field input')`), 'caret in the field');
+      assert.ok(await layer(`r.activeElement === r.querySelector('.field textarea')`), 'caret in the field');
       const line = () => layer(`(() => { const l = r.querySelector('.line.lit'); if (!l) return null; const b = l.getBoundingClientRect(); return [b.left, b.top + 1, b.width]; })()`);
       const under = await line();
       assert.ok(under && Math.abs(under[0] - block.left) < 2 && Math.abs(under[1] - block.bottom) < 2 && Math.abs(under[2] - (block.right - block.left)) < 2, JSON.stringify([under, block]));
@@ -531,7 +594,7 @@ else {
       await mouse('mousePressed', x, y);
       await mouse('mouseReleased', x, y);
       await sleep(100);
-      assert.ok(await layer(`!!r.querySelector('.field input')`), 'field');
+      assert.ok(await layer(`!!r.querySelector('.field textarea')`), 'field');
       await key('Escape', 'Escape');
       await sleep(200);
       assert.equal(await layer(`r.querySelector('.field')`), null);
@@ -548,7 +611,7 @@ else {
       await key('KeyN', 'n');
       await sleep(100);
       const text = await layer(`r.querySelector('.card .text').textContent`);
-      await layer(`r.querySelector('.card .del').click()`);
+      await click(...await centre(`r.querySelector('.card .del')`));
       await sleep(300);
       assert.ok(!lines().some((l) => l.includes('— ' + text + ' <!--')), lines().join('\n'));
       assert.ok(lines().some((l) => l.includes('another page')), 'other page kept');
