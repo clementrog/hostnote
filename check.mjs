@@ -175,17 +175,26 @@ await check('a line round-trips, whatever is typed', async () => {
     { id: 'a1', page: '/p', kind: 'text', selector: 'section > h1', text: 'a "quoted" \\ back — dash `tick`', note: 'say "hi" `x` --> end\nnext <!-- no' },
     { id: 'b2', page: '/', kind: 'element', selector: 'main > div:nth-of-type(2)', text: 'Pricing — for "teams"', note: 'too much space — really' },
     { id: 'c3', page: '/', kind: 'box', selector: 'main', x: 40, y: -12, w: 480, h: 200, note: 'heavy' },
+    { id: 'd4', page: '/p', kind: 'element', flag: 'layout', selector: 'main > div', text: 'Team "plan"', x: -80, y: 310, w: 640, h: 220, winW: 1440, winH: 900, note: 'too narrow' },
+    { id: 'e5', page: '/p', kind: 'box', flag: 'layout', selector: 'main', x: 400, y: 250, w: 200, h: 90, winW: 1440, winH: 900, note: 'put the image here' },
+    { id: 'f6', page: '/p', kind: 'element', flag: 'add', place: 'after', selector: 'main > div', text: 'Team plan', note: 'a testimonial' },
+    { id: 'g7', page: '/p', kind: 'element', flag: 'add', place: 'in', selector: 'body', text: 'Team plan', note: 'a footer' },
+    { id: 'h8', page: '/p', kind: 'box', flag: 'add', selector: 'main', x: 400, y: 250, w: 200, h: 90, note: 'a price table' },
   ];
   for (const n of cases) {
     const line = formatLine(n);
     assert.ok(!line.includes('\n'), 'one line');
     const back = parseLine(line);
     assert.ok(back, 'parses: ' + line);
-    for (const k of ['id', 'page', 'kind', 'selector', 'x', 'y', 'w', 'h']) assert.equal(back[k], n[k], k);
+    for (const k of ['id', 'page', 'kind', 'flag', 'place', 'selector', 'x', 'y', 'w', 'h', 'winW', 'winH']) assert.equal(back[k], n[k], k);
     if (n.kind !== 'box') assert.equal(back.text, n.text);
   }
   assert.equal(parseLine(formatLine(cases[0])).note, 'say "hi" `x` -- > end next < !-- no');
   assert.equal(parseLine(formatLine(cases[0])).text, cases[0].text);
+  assert.equal(formatLine({ ...cases[3], x: 80, text: 'Team plan' }), '- /p · layout `main > div` "Team plan" 640×220 at 80,310, window 1440×900 — too narrow <!-- id:d4 -->');
+  assert.equal(formatLine(cases[4]), '- /p · layout box 400,250 200×90 in `main`, window 1440×900 — put the image here <!-- id:e5 -->');
+  assert.equal(formatLine(cases[5]), '- /p · add after `main > div` "Team plan" — a testimonial <!-- id:f6 -->');
+  assert.equal(formatLine(cases[7]), '- /p · add box 400,250 200×90 in `main` — a price table <!-- id:h8 -->');
 });
 await check('adding a note writes its line, with the header', async () => {
   const res = await fetch(base + '/__hostnote/notes', { method: 'POST', body: JSON.stringify({ page: '/', kind: 'element', selector: 'h1', text: 'Fernway', note: 'first' }) });
@@ -599,6 +608,99 @@ else {
       await sleep(200);
       assert.equal(await layer(`r.querySelector('.field')`), null);
       assert.equal(lines().length, before);
+    });
+    const shown = (sel) => layer(`(() => { const e = r.querySelector('${sel}'); if (!e) return null; const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round); })()`);
+    const pageBox = (sel) => js(`(() => { const b = document.querySelector('${sel}').getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round); })()`);
+    const hintText = () => layer(`r.querySelector('.hint')?.textContent || ''`);
+    const dropLines = async (text) => { fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('\n').filter((l) => !l.includes(text)).join('\n')); await sleep(900); };
+    const dragBox = async (x, y) => { await mouse('mousePressed', x, y); await mouse('mouseMoved', x + 60, y + 30); await mouse('mouseMoved', x + 200, y + 90); await mouse('mouseReleased', x + 200, y + 90); await sleep(100); };
+    await check('W: a click writes the element, its size and place, and the window; a drag the box; selected text is ignored', async () => {
+      await js(`getSelection().selectAllChildren(document.querySelector('p'))`);
+      await key('KeyW', 'w');
+      assert.match(await hintText(), /^Layout: /);
+      await sleep(50);
+      assert.equal(await addBtn(), null);
+      const [x, y, w, h] = await pageBox('main > div');
+      await mouse('mouseMoved', x + 10, y + 5);
+      await sleep(50);
+      assert.deepEqual(await shown('.outline.hover'), [x, y, w, h]);
+      await shot('layout-pick.png');
+      await click(x + 10, y + 5);
+      assert.equal(await layer(`r.querySelector('.field textarea').placeholder`), 'What should change here?');
+      assert.equal(await hintText(), '');
+      await type('w-click');
+      assert.ok(lines().some((l) => l.startsWith(`- / · layout \`div:nth-of-type(1)\` "Pricing for teams" ${w}×${h} at ${x},${y}, window 1000×700 — w-click <!-- id:`)), lines().join('\n'));
+      await key('KeyW', 'w');
+      const [mx, my] = await pageBox('main');
+      await dragBox(mx + 400, my + 250);
+      await type('w-drag');
+      assert.ok(lines().some((l) => /· layout box 400,250 200×90 in `main`, window 1000×700 — w-drag/.test(l)), lines().join('\n'));
+      const last = (await layer(`[...r.querySelectorAll('.mark')].slice(-2).map((m) => m.querySelectorAll('rect').length)`));
+      assert.deepEqual(last, [4, 4], 'the frame glyph');
+      await dropLines('— w-');
+    });
+    await check('A: the insertion line is on the nearest edge, side by side in a row; a click and a drag write their lines', async () => {
+      await js(`document.body.insertAdjacentHTML('beforeend', '<div id="row" style="position:fixed;left:100px;top:500px;display:flex;gap:20px"><section id="r1" style="width:100px;height:80px">One</section><section id="r2" style="width:100px;height:80px">Two</section></div>')`);
+      await key('KeyA', 'a');
+      assert.match(await hintText(), /^Add: /);
+      const [x, y, w, h] = await pageBox('main > div');
+      await mouse('mouseMoved', x + 10, y + 3);
+      await sleep(50);
+      const near = async (want) => { const got = await shown('.insert'); assert.ok(got.every((v, i) => Math.abs(v - want[i]) <= 1), JSON.stringify([got, want])); };
+      await near([x, y - 1.5, w, 3]);
+      await mouse('mouseMoved', x + 10, y + h - 3);
+      await sleep(50);
+      await near([x, y + h - 1.5, w, 3]);
+      await mouse('mouseMoved', 225, 540); // r2's left half
+      await sleep(50);
+      assert.deepEqual((await shown('.insert')).slice(1), [500, 3, 80]);
+      await shot('add-pick.png');
+      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+      await sleep(400);
+      await shot('add-pick-dark.png');
+      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+      await click(225, 540);
+      assert.equal(await layer(`r.querySelector('.field textarea').placeholder`), 'What should go here?');
+      assert.ok(await layer(`!!r.querySelector('.insert')`), 'the line stays while typing');
+      await type('a-click');
+      assert.ok(lines().some((l) => l.startsWith('- / · add before `#r2` "Two" — a-click <!-- id:')), lines().join('\n'));
+      assert.deepEqual((await shown('.insert')).slice(1), [500, 3, 80]);
+      await js(`document.getElementById('row').style.direction = 'rtl'`);
+      await key('KeyA', 'a');
+      await click(225, 540); // r1's left half, where right to left puts what comes after it
+      await type('a-rtl');
+      assert.ok(lines().some((l) => l.includes('add after `#r1` "One" — a-rtl')), lines().join('\n'));
+      await key('KeyA', 'a');
+      await click(980, 690);
+      await type('a-body');
+      assert.ok(lines().some((l) => /· add in `body` ".*" — a-body/.test(l)), lines().join('\n'));
+      await key('KeyA', 'a');
+      const [mx, my] = await pageBox('main');
+      await dragBox(mx + 400, my + 150);
+      await type('a-drag');
+      assert.ok(lines().some((l) => /· add box 400,150 200×90 in `main` — a-drag/.test(l)), lines().join('\n'));
+      await js(`document.getElementById('row').remove()`);
+      await dropLines('— a-');
+    });
+    await check('in pick mode C, W and A switch, Escape leaves; not with ⌘, ⌥, ⌃ or ⇧, nor while typing', async () => {
+      await js('getSelection().removeAllRanges()');
+      for (const [code, k, want] of [['KeyW', 'w', 'Layout'], ['KeyA', 'a', 'Add'], ['KeyC', 'c', 'Note'], ['KeyQ', 'a', 'Add']]) { // the last: AZERTY
+        await key(code, k);
+        assert.ok((await hintText()).startsWith(want + ':'), want);
+      }
+      await key('Escape', 'Escape');
+      assert.equal(await hintText(), '');
+      await js(`window.__keys = []; addEventListener('keydown', window.__onkey = (e) => { window.__keys.push([e.key, e.defaultPrevented]); e.preventDefault(); })`);
+      for (const mod of [ALT, 2, META, 8]) for (const [code, k] of [['KeyW', 'w'], ['KeyA', 'a']]) await key(code, k, mod);
+      assert.equal(await hintText(), '');
+      assert.deepEqual(await js('window.__keys'), Array(4).fill([['w', false], ['a', false]]).flat());
+      await js(`removeEventListener('keydown', window.__onkey)`);
+      await js(`(() => { const i = document.createElement('input'); i.id = 'typing'; i.style.cssText = 'position:fixed;left:0;bottom:0'; document.body.append(i); i.focus({ preventScroll: true }); })()`);
+      await typeKey('KeyW', 'w');
+      await typeKey('KeyA', 'a');
+      assert.equal(await js(`document.getElementById('typing').value`), 'wa');
+      assert.equal(await hintText(), '');
+      await js(`document.getElementById('typing').remove()`);
     });
     await check('a line deleted on disk goes from the page within a second, no reload', async () => {
       await js('window.__stay = 1');

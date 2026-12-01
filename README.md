@@ -57,7 +57,9 @@ Open the URL it prints instead of your dev server's. Add `--tailnet` to also ser
 | Key | What it does |
 |---|---|
 | C | A note on the selected text. With nothing selected: click an element, or drag a box. |
-| ⌥-click / ⌥-drag | The same, without pressing C first. |
+| ⌥-click / ⌥-drag | A C note, without pressing C first. |
+| W | A layout note: click an element, or drag a box. The line adds its size and position, and the window's size. |
+| A | Something to add: click the edge it goes on, or drag an area. |
 | N / ⇧N | Next / previous note. |
 | Escape | Cancel. |
 

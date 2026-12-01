@@ -21,6 +21,8 @@
     .outline { position: fixed; outline: 1px solid var(--mark); border-radius: 2px; pointer-events: none; }
     .outline.faint { opacity: .5; }
     .outline.hover { outline-color: var(--lit); }
+    .insert { position: fixed; border-radius: 2px; background: var(--lit); pointer-events: none; }
+    .insert.faint { background: var(--mark); }
     .line { position: fixed; height: 2px; border-radius: 1px; background: var(--mark); pointer-events: none; }
     .line.lit { background: var(--lit); }
     .box { position: fixed; border: 1.5px solid var(--mark); border-radius: 3px; background: var(--fill); pointer-events: none; }
@@ -48,13 +50,21 @@
     .add path { fill: var(--lit); }
     .add rect { fill: var(--lines); }
     .add span { color: var(--text2); font-size: 11px; }
+    .hint { position: fixed; z-index: 2; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 4px 10px; background: var(--bg); color: var(--text2);
+      border: 1px solid var(--sep); border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); white-space: nowrap; pointer-events: none; }
+    .hint b { color: var(--text); font-weight: 600; }
     .pill { position: fixed; right: 12px; bottom: 12px; padding: 3px 9px; border-radius: 10px; background: var(--mark);
       color: rgba(0,0,0,.75); font-size: 12px; pointer-events: auto; cursor: pointer; }
     .pill:hover { background: var(--lit); }
   `;
-  const MARK_SVG = '<svg width="13" height="14" viewBox="0 0 13 14"><path d="M3 0h7a3 3 0 0 1 3 3v4a3 3 0 0 1-3 3H3a3 3 0 0 1-3-3V3a3 3 0 0 1 3-3z"/>' +
-    '<path d="M3 9.5V13L7 9.5z"/><rect x="3" y="3" width="7" height="1"/><rect x="3" y="6" width="5" height="1"/></svg>';
-
+  // The mark: a bubble with lines (a note), a frame (layout) or a plus (add).
+  const GLYPHS = {
+    note: '<rect x="3" y="3" width="7" height="1"/><rect x="3" y="6" width="5" height="1"/>',
+    layout: '<rect x="3" y="2" width="7" height="1"/><rect x="3" y="7" width="7" height="1"/><rect x="3" y="3" width="1" height="4"/><rect x="9" y="3" width="1" height="4"/>',
+    add: '<rect x="6" y="2" width="1" height="6"/><rect x="3.5" y="4.5" width="6" height="1"/>',
+  };
+  const markSvg = (flag) => '<svg width="13" height="14" viewBox="0 0 13 14"><path d="M3 0h7a3 3 0 0 1 3 3v4a3 3 0 0 1-3 3H3a3 3 0 0 1-3-3V3a3 3 0 0 1 3-3z"/>' +
+    `<path d="M3 9.5V13L7 9.5z"/>${GLYPHS[flag] || GLYPHS.note}</svg>`;
   const TRASH_SVG = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">' +
     '<path d="M1.5 3.5h11M5 3.5v-2h4v2M2.8 3.5l.6 9h7.2l.6-9M5.6 6v4M8.4 6v4"/></svg>';
 
@@ -179,6 +189,43 @@
     return rects.filter((r) => r.width && r.height);
   }
 
+  // The box of the closest sibling on one side that shows.
+  function siblingBox(el, side) {
+    for (let e = el[side]; e; e = e[side]) {
+      const r = e.getBoundingClientRect();
+      if (r.width && r.height) return r;
+    }
+    return null;
+  }
+
+  // How an element's siblings sit: in a row or not, and whether the next one comes first on
+  // screen (right to left, a reversed flex).
+  function flow(el) {
+    const r = el.getBoundingClientRect();
+    const prev = siblingBox(el, 'previousElementSibling'), next = siblingBox(el, 'nextElementSibling');
+    const beside = (b) => b && (b.right <= r.left + 1 || b.left >= r.right - 1) && Math.min(b.bottom, r.bottom) - Math.max(b.top, r.top) > Math.min(b.height, r.height) / 2;
+    const row = !!(beside(prev) || beside(next));
+    const of = row ? (beside(next) ? next : prev) : next || prev;
+    const start = row ? 'left' : 'top';
+    return { r, row, reversed: !!of && (of === next ? of[start] < r[start] : of[start] > r[start]) };
+  }
+
+  // Where an addition goes for a click at x, y: before or after the element, in the body.
+  function placeAt(el, x, y) {
+    if (el === document.body) return 'in';
+    const { r, row, reversed } = flow(el);
+    const first = row ? x - r.left < r.right - x : y - r.top < r.bottom - y;
+    return first !== reversed ? 'before' : 'after';
+  }
+
+  // The insertion line on that edge.
+  function insertRect(el, place) {
+    const { r, row, reversed } = flow(el);
+    const first = (place === 'before') !== reversed;
+    return row ? new DOMRect((first ? r.left : r.right) - 1.5, r.top, 3, r.height) : new DOMRect(r.left, (first ? r.top : r.bottom) - 1.5, r.width, 3);
+  }
+  const onEdge = (n) => n.flag === 'add' && (n.place === 'before' || n.place === 'after');
+
   // Where a note is on screen now: { rect, lines and line (text: its line boxes, the last), el },
   // or null.
   function resolve(n) {
@@ -198,7 +245,7 @@
     }
     const rect = found.getBoundingClientRect();
     if (!rect.width && !rect.height) return null;
-    return { el: found, rect };
+    return { el: found, rect: onEdge(n) ? insertRect(found, n.place) : rect };
   }
 
   function find(n) {
@@ -230,13 +277,13 @@
   const drawn = new Map(); // id → { mark, outline, box, at }
   let card = null; // { id, el, pinned, edit (the textarea while its text is edited) }
   let field = null; // { el, input, pending, anchor, spot, above }
-  let pick = false;
+  let pick = null; // 'note', 'layout' or 'add' while picking a place
   let gesture = null; // { x, y, dragging }
   let pressing = false; // the mouse is down on the page: a selection may be under way
   let add = null; // the "Add note" button over the selected text
   let selectedOn = null; // the path the selection was made on
   let swallow = false;
-  let hoverOutline = null, dragBox = null;
+  let hoverOutline = null, dragBox = null, hint = null;
   let pill = null, unplaced = [], unplacedAt = 0;
   let current = null; // the note Next/Previous went to last
   let page = location.pathname;
@@ -299,13 +346,14 @@
       if (field.range) drawLines(field.lines, lineRects(field.range), true, dark);
       else {
         const at = resolve(field.pending);
-        if (!field.shape) field.shape = div(field.pending.kind === 'box' ? 'box' : 'outline');
+        if (!field.shape) field.shape = div(field.pending.kind === 'box' ? 'box' : onEdge(field.pending) ? 'insert' : 'outline');
         if (at) placeRect(field.shape, at.rect);
         field.shape.style.display = at ? '' : 'none';
         tone(field.shape, dark);
       }
     }
     if (card) placeCard();
+    if (hint) tone(hint, pageDark());
     drawAdd();
   }
 
@@ -324,9 +372,9 @@
 
   function makeDrawn(n) {
     const d = { mark: div('mark') };
-    d.mark.innerHTML = MARK_SVG;
+    d.mark.innerHTML = markSvg(n.flag);
     d.mark.dataset.id = n.id;
-    if (n.kind === 'element') d.outline = div('outline');
+    if (n.kind === 'element') d.outline = div(onEdge(n) ? 'insert' : 'outline');
     if (n.kind === 'box') d.box = div('box');
     if (n.kind === 'text') d.lines = [];
     d.mark.addEventListener('mouseenter', () => { d.hover = true; cancelHide(); if (!card?.pinned) showCard(n.id, false); schedule(); });
@@ -483,12 +531,15 @@
     input.addEventListener('blur', cancel);
   }
 
+  const PLACEHOLDERS = { layout: 'What should change here?', add: 'What should go here?' };
+
   function openField(pending, spot, anchor, range) {
     closeField();
+    anchors.delete(undefined); // the last field's anchor: a pending note has no id
     const el = div('field');
     const input = document.createElement('textarea');
     input.rows = 1;
-    input.placeholder = 'Note for the agent';
+    input.placeholder = PLACEHOLDERS[pending.flag] || 'Note for the agent';
     input.spellcheck = true;
     el.appendChild(input);
     const f = { el, input, pending, anchor, spot, range, lines: [], done: false };
@@ -556,7 +607,7 @@
   function addNote() {
     const s = selected();
     if (s) textNote(s);
-    else setPick(true);
+    else setPick('note');
   }
 
   function textNote({ range, el, text }) {
@@ -603,7 +654,7 @@
     if (!at) { add?.remove(); add = null; return; }
     if (!add) {
       add = div('add');
-      add.innerHTML = MARK_SVG + 'Add note<span>C</span>';
+      add.innerHTML = markSvg() + 'Add note<span>C</span>';
     }
     tone(add, isDark(at.el));
     const w = add.offsetWidth, h = add.offsetHeight;
@@ -625,27 +676,44 @@
     }, true);
   }
 
-  function setPick(on) {
-    pick = on;
-    if (on) document.documentElement.setAttribute('data-hostnote-pick', '');
-    else { document.documentElement.removeAttribute('data-hostnote-pick'); hoverOutline?.remove(); hoverOutline = null; }
+  const HINTS = { note: ['Note', 'click an element or drag a box'], layout: ['Layout', 'click an element or drag a box'], add: ['Add', 'click where it goes or drag an area'] };
+
+  function setPick(mode) {
+    pick = mode;
+    hoverOutline?.remove();
+    hoverOutline = null;
+    hint?.remove();
+    hint = null;
+    if (mode) {
+      document.documentElement.setAttribute('data-hostnote-pick', '');
+      hint = div('hint');
+      hint.innerHTML = `<b>${HINTS[mode][0]}</b>: ${HINTS[mode][1]}`;
+    } else document.documentElement.removeAttribute('data-hostnote-pick');
     schedule();
   }
 
-  function elementNote(x, y) {
+  // What a flag adds to a note: a layout note, the window's size.
+  const facts = (flag) => (flag === 'layout' ? { flag, winW: innerWidth, winH: innerHeight } : flag === 'add' ? { flag } : {});
+
+  function elementNote(x, y, flag) {
     const el = elementAt(x, y);
-    const pending = { kind: 'element', selector: selectorOf(el), text: excerpt(el) };
+    const pending = { kind: 'element', selector: selectorOf(el), text: excerpt(el), ...facts(flag) };
+    if (flag === 'add') pending.place = placeAt(el, x, y);
+    if (flag === 'layout') {
+      const r = el.getBoundingClientRect();
+      Object.assign(pending, { x: Math.round(r.left + scrollX), y: Math.round(r.top + scrollY), w: Math.round(r.width), h: Math.round(r.height) });
+    }
     openField(pending, new DOMRect(x, y, 0, 0), el);
   }
 
-  function boxNote(r) {
+  function boxNote(r, flag) {
     // Kept relative to the smallest element that holds the whole rectangle.
     let el = elementAt(r.left + r.width / 2, r.top + r.height / 2);
     const holds = (b) => b.left <= r.left + 1 && b.top <= r.top + 1 && b.right >= r.right - 1 && b.bottom >= r.bottom - 1;
     while (el && el !== document.body && !holds(el.getBoundingClientRect())) el = el.parentElement;
     if (!el || el === document.documentElement) el = document.body;
     const b = el.getBoundingClientRect();
-    const pending = { kind: 'box', selector: selectorOf(el), x: Math.round(r.left - b.left), y: Math.round(r.top - b.top), w: Math.round(r.width), h: Math.round(r.height) };
+    const pending = { kind: 'box', selector: selectorOf(el), x: Math.round(r.left - b.left), y: Math.round(r.top - b.top), w: Math.round(r.width), h: Math.round(r.height), ...facts(flag) };
     openField(pending, r, el);
   }
 
@@ -674,20 +742,25 @@
 
   // ---- Events -----------------------------------------------------------------------------
 
-  // C adds a note, N and ⇧N go to the next and previous one, as Figma's C for comments: single
-  // keys, because macOS and the browser own the ⌘ ones (⌥⌘M hides every window). Not while typing.
+  // C adds a note, W a layout note, A an addition, N and ⇧N go to the next and previous one, as
+  // Figma's C for comments: single keys, because macOS and the browser own the ⌘ ones (⌥⌘M hides
+  // every window). Not while typing. By letter, for AZERTY; by place on a keyboard of other letters.
+  const MODES = { c: 'note', w: 'layout', a: 'add' };
+  const letter = (e) => ((e.key?.length === 1 && e.key > '~' ? e.code?.replace('Key', '') : e.key) || '').toLowerCase();
   const typing = (e) => {
     const t = e.composedPath()[0];
     return t instanceof Element && (t.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== null);
   };
   addEventListener('keydown', (e) => {
     if ((field || card?.edit) && ours(e)) return;
-    if (!e.metaKey && !e.altKey && !e.ctrlKey && !e.repeat && (e.code === 'KeyC' || e.code === 'KeyN') && !typing(e)) {
-      if (e.code === 'KeyC' && e.shiftKey) return;
+    const k = letter(e);
+    if (!e.metaKey && !e.altKey && !e.ctrlKey && !e.repeat && (MODES[k] || k === 'n') && !typing(e)) {
+      if (MODES[k] && e.shiftKey) return;
       stop(e);
       if (field) return;
-      if (e.code === 'KeyC') addNote();
-      else go(e.shiftKey ? -1 : 1);
+      if (k === 'n') go(e.shiftKey ? -1 : 1);
+      else if (k === 'c' && !pick) addNote();
+      else setPick(MODES[k]);
       return;
     }
     // Tab goes to a pinned card's buttons; Return and Space press the one with the focus.
@@ -696,7 +769,7 @@
       if (!ours(e)) { e.preventDefault(); card.el.querySelector('button').focus(); }
       return;
     }
-    if (e.key === 'Escape' && pick) { stop(e); setPick(false); return; }
+    if (e.key === 'Escape' && pick) { stop(e); setPick(null); return; }
     if (card?.pinned && !['Shift', 'Alt', 'Meta', 'Control', 'CapsLock'].includes(e.key)) hideCard();
   }, true);
 
@@ -729,8 +802,10 @@
     }
     if (pick && !ours(e)) {
       const el = elementAt(e.clientX, e.clientY);
-      if (!hoverOutline) hoverOutline = div('outline hover');
-      placeRect(hoverOutline, el.getBoundingClientRect());
+      const place = pick === 'add' ? placeAt(el, e.clientX, e.clientY) : 'in';
+      if (!hoverOutline) hoverOutline = div('');
+      hoverOutline.className = place === 'in' ? 'outline hover' : 'insert';
+      placeRect(hoverOutline, place === 'in' ? el.getBoundingClientRect() : insertRect(el, place));
       tone(hoverOutline, isDark(el));
     }
   }, true);
@@ -744,9 +819,10 @@
     setTimeout(() => { swallow = false; }, 400);
     dragBox?.remove();
     dragBox = null;
-    setPick(false);
-    if (g.dragging && g.rect.width > 2 && g.rect.height > 2) boxNote(g.rect);
-    else elementNote(g.x, g.y);
+    const flag = pick;
+    setPick(null);
+    if (g.dragging && g.rect.width > 2 && g.rect.height > 2) boxNote(g.rect, flag);
+    else elementNote(g.x, g.y, flag);
   }, true);
 
   addEventListener('pointercancel', () => { pressing = false; gesture = null; swallow = false; dragBox?.remove(); dragBox = null; }, true);

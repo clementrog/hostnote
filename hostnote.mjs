@@ -18,13 +18,13 @@ const HEADER = '<!-- Notes left on the running app with hostnote, one per line: 
 // ---- The notes file -------------------------------------------------------------------------
 
 // A quoted string in a line: "…" with \" and \\ escaped.
-const Q = '"((?:[^"\\\\]|\\\\.)*)"';
+const Q = (name) => `"(?<${name}>(?:[^"\\\\]|\\\\.)*)"`;
 const LINE = new RegExp(
-  '^- (\\S+) · (?:' +
-    `text ${Q} in \`([^\`]*)\`` + '|' +
-    `\`([^\`]*)\` ${Q}` + '|' +
-    'box (-?\\d+),(-?\\d+) (\\d+)×(\\d+) in `([^`]*)`' +
-  ') — (.*) <!-- id:([a-z0-9]+) -->\\s*$', 'd');
+  '^- (?<page>\\S+) · (?:' +
+    `text ${Q('tText')} in \`(?<tSel>[^\`]*)\`` + '|' +
+    `(?:(?<eFlag>layout) |add (?<place>before|after|in) )?\`(?<eSel>[^\`]*)\` ${Q('eText')}(?: (?<ew>\\d+)×(?<eh>\\d+) at (?<ex>-?\\d+),(?<ey>-?\\d+))?` + '|' +
+    '(?:(?<bFlag>layout|add) )?box (?<bx>-?\\d+),(?<by>-?\\d+) (?<bw>\\d+)×(?<bh>\\d+) in `(?<bSel>[^`]*)`' +
+  ')(?:, window (?<winW>\\d+)×(?<winH>\\d+))? — (?<note>.*) <!-- id:(?<id>[a-z0-9]+) -->\\s*$', 'd');
 
 const quote = (s) => '"' + oneLine(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
 const unquote = (s) => s.replace(/\\(.)/g, '$1');
@@ -33,21 +33,32 @@ const tick = (s) => '`' + oneLine(s).replace(/`/g, '') + '`';
 // The note may hold anything typed; keep it from ending or opening a comment.
 const noteText = (s) => oneLine(s).replace(/-->/g, '-- >').replace(/<!--/g, '< !--');
 
+// flag: layout (its size and position too) or add (where); none on a plain note.
 export function parseLine(line) {
-  const m = LINE.exec(line);
-  if (!m) return null;
-  const [, page, tText, tSel, eSel, eText, bx, by, bw, bh, bSel, note, id] = m;
-  if (tSel !== undefined) return { id, page, kind: 'text', selector: tSel, text: unquote(tText), note };
-  if (eSel !== undefined) return { id, page, kind: 'element', selector: eSel, text: unquote(eText), note };
-  return { id, page, kind: 'box', selector: bSel, x: +bx, y: +by, w: +bw, h: +bh, note };
+  const g = LINE.exec(line)?.groups;
+  if (!g) return null;
+  const n = { id: g.id, page: g.page, note: g.note };
+  const win = g.winW && { winW: +g.winW, winH: +g.winH };
+  if (g.tSel !== undefined) return { ...n, kind: 'text', selector: g.tSel, text: unquote(g.tText) };
+  if (g.bSel !== undefined) return { ...n, kind: 'box', flag: g.bFlag, selector: g.bSel, x: +g.bx, y: +g.by, w: +g.bw, h: +g.bh, ...win };
+  const size = g.ew && { x: +g.ex, y: +g.ey, w: +g.ew, h: +g.eh };
+  return { ...n, kind: 'element', flag: g.place ? 'add' : g.eFlag, place: g.place, selector: g.eSel, text: unquote(g.eText), ...size, ...win };
 }
 
 export function formatLine(n) {
   const page = String(n.page || '/').replace(/\s/g, '%20');
+  const px = (v) => Math.round(v) || 0;
+  const selector = tick(n.selector || 'body');
+  const at = `${px(n.x)},${px(n.y)}`, size = `${Math.max(1, px(n.w))}×${Math.max(1, px(n.h))}`;
+  const win = n.flag === 'layout' ? `, window ${px(n.winW)}×${px(n.winH)}` : '';
   let on;
-  if (n.kind === 'text') on = `text ${quote(oneLine(n.text).slice(0, 300))} in ${tick(n.selector || 'body')}`;
-  else if (n.kind === 'box') on = `box ${Math.round(n.x)},${Math.round(n.y)} ${Math.max(1, Math.round(n.w))}×${Math.max(1, Math.round(n.h))} in ${tick(n.selector || 'body')}`;
-  else on = `${tick(n.selector || 'body')} ${quote(oneLine(n.text).slice(0, 60))}`;
+  if (n.kind === 'text') on = `text ${quote(oneLine(n.text).slice(0, 300))} in ${selector}`;
+  else if (n.kind === 'box') on = `${['layout', 'add'].includes(n.flag) ? n.flag + ' ' : ''}box ${at} ${size} in ${selector}${win}`;
+  else {
+    on = `${selector} ${quote(oneLine(n.text).slice(0, 60))}`;
+    if (n.flag === 'layout') on = `layout ${on} ${size} at ${at}${win}`;
+    if (n.flag === 'add') on = `add ${['before', 'after'].includes(n.place) ? n.place : 'in'} ${on}`;
+  }
   return `- ${page} · ${on} — ${noteText(n.note)} <!-- id:${n.id} -->`;
 }
 
@@ -77,7 +88,7 @@ export function store(file) {
       const lines = read().split('\n');
       const i = lines.findIndex((l) => parseLine(l)?.id === id);
       if (i < 0) return null;
-      const [start, end] = LINE.exec(lines[i]).indices[11];
+      const [start, end] = LINE.exec(lines[i]).indices.groups.note;
       lines[i] = lines[i].slice(0, start) + noteText(note) + lines[i].slice(end);
       fs.writeFileSync(file, lines.join('\n'));
       return parseLine(lines[i]);
