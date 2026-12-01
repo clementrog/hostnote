@@ -14,7 +14,8 @@ const out = path.join(os.tmpdir(), 'hostnote-check');
 fs.rmSync(out, { recursive: true, force: true });
 const project = path.join(out, 'project');
 fs.mkdirSync(project, { recursive: true });
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// GitHub's machines are slower: longer waits there.
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms * (process.env.CI ? 4 : 1)));
 let failed = 0;
 async function check(name, fn) {
   try { await fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n     ${e.message.split('\n').join('\n     ')}`); }
@@ -385,6 +386,8 @@ else {
     await send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 700, deviceScaleFactor: 2, mobile: false });
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
     await send('Page.navigate', { url: base + '/' });
+    // The first load of a fresh Chrome can be slow (on CI).
+    for (let i = 0; i < 100 && !(await js(`!!document.querySelector('hostnote-layer')?.shadowRoot.querySelector('.mark')`)); i++) await sleep(100);
     await sleep(800);
 
     await check('the page shows its notes: 3 marks, 1 rectangle, "5 open" over all pages', async () => {
