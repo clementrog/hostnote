@@ -378,6 +378,12 @@ else {
       await send('Input.dispatchKeyEvent', { type: 'keyDown', code, key: k, text: k, windowsVirtualKeyCode: code.charCodeAt(3) });
       await send('Input.dispatchKeyEvent', { type: 'keyUp', code, key: k, windowsVirtualKeyCode: code.charCodeAt(3) });
     };
+    // Return or Space as a real press: it clicks the button that has the focus.
+    const press = async (code, k, text) => {
+      const vk = { Enter: 13, Space: 32 }[code];
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', code, key: k, text, windowsVirtualKeyCode: vk });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', code, key: k, windowsVirtualKeyCode: vk });
+    };
     const click = async (x, y) => { await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); await sleep(100); };
     const centre = (expr) => layer(`(() => { const b = (${expr}).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
     const cardBg = () => layer(`getComputedStyle(r.querySelector('.card')).backgroundColor`);
@@ -789,7 +795,7 @@ else {
     const act = async (name) => { await click(...await centre(`r.querySelector('.card .${name}')`)); await sleep(400); };
     const lineOf = (id) => lines().find((l) => l.includes(`id:${id}`));
     const reply = async (id, text) => { fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(`<!-- id:${id} -->`, `<!-- id:${id} -->${text}`)); await sleep(900); };
-    const rows = () => layer(`[...r.querySelectorAll('.list button')].map((b) => [b.dataset.state, b.querySelector('.text').textContent, b.querySelector('.reply')?.textContent || '', b.querySelector('.meta').textContent])`);
+    const rows = () => layer(`[...r.querySelectorAll('.list .row:not([inert])')].map((b) => [b.dataset.state, b.querySelector('.text').textContent, b.querySelector('.reply')?.textContent || '', b.querySelector('.meta').textContent])`);
     const openList = async () => { await key('Escape', 'Escape'); await click(...await centre(`r.querySelector('.pill')`)); await sleep(100); };
     const inBoth = async (name) => {
       await shot(name + '.png');
@@ -814,38 +820,82 @@ else {
       assert.equal(new Set(colours).size, 3, colours.join(' '));
       await inBoth('states');
     });
-    await check('the pinned card of an answered note: its reply as text, Reopen and Close', async () => {
+    await check('the pinned card of an answered note: its reply as text, Reopen and Approve', async () => {
       await openMark('e1e1');
       assert.equal(await layer(`r.querySelector('.card .reply').textContent`), 'Done: took 24px off <b>both</b> sides');
-      assert.deepEqual(await acts(), ['Reopen', 'Close']);
+      assert.deepEqual(await acts(), ['Reopen', 'Approve']);
       await inBoth('card-done');
       await openMark('b1b1');
       assert.match(await layer(`r.querySelector('.card .reply').textContent`), /^Question: which part/);
       await inBoth('card-ask');
     });
-    await check('Reopen: Escape leaves the reply, Return with the same text takes it away; not from a click on the mark', async () => {
+    await check('Reopen, one press on a card opened from its mark: saved at once, then the field; Escape leaves it open', async () => {
       await openMark('b1b1');
-      const before = lineOf('b1b1');
+      const before = lineOf('b1b1'), bare = before.replace(/ → .*/, '');
       await key('Enter', 'Enter');
       await sleep(400);
       assert.equal(lineOf('b1b1'), before, 'a Return with nothing typed leaves the reply');
+      const fieldAt = () => layer(`(() => { const i = r.querySelector('.card .edit'); return i && [r.activeElement === i, i.value, i.selectionStart === i.value.length]; })()`);
+      await openMark('b1b1');
       await act('reopen');
-      await key('Escape', 'Escape');
-      await sleep(200);
-      assert.equal(lineOf('b1b1'), before);
-      await act('reopen');
-      await key('Enter', 'Enter');
-      await sleep(400);
-      assert.equal(lineOf('b1b1'), before.replace(/ → .*/, ''));
+      assert.equal(lineOf('b1b1'), bare);
       assert.equal((await markState('b1b1'))[0], 'open');
       assert.deepEqual(await acts(), ['Delete']);
+      assert.equal(await layer(`r.querySelector('.card .reply')`), null);
+      assert.deepEqual(await fieldAt(), [true, 'this whole block feels heavy', true]);
+      await send('Input.insertText', { text: ' zzz' });
+      await key('Escape', 'Escape');
+      await sleep(200);
+      assert.equal(lineOf('b1b1'), bare);
+      assert.equal(await layer(`r.querySelector('.card .text').textContent`), 'this whole block feels heavy');
       await reply('b1b1', ' → fixed');
-      assert.deepEqual(await acts(), ['Reopen', 'Close'], 'the open card follows the file');
-      await click(...await centre(`r.querySelector('.card .text')`));
+      assert.deepEqual(await acts(), ['Reopen', 'Approve'], 'the open card follows the file');
+      // Typed first, then Reopen: the typed text is saved, by a press or by Tab and Return.
+      await openMark('b1b1');
+      await send('Input.insertText', { text: ' still' });
+      await act('reopen');
+      assert.equal(lineOf('b1b1'), bare.replace(' <!--', ' still <!--'));
+      assert.deepEqual(await fieldAt(), [true, 'this whole block feels heavy still', true]);
+      await type(' here');
+      assert.equal(lineOf('b1b1'), bare.replace(' <!--', ' still here <!--'));
+      await reply('b1b1', ' → fixed');
+      await openMark('b1b1');
+      await send('Input.insertText', { text: ' too' });
+      await key('Tab', 'Tab');
+      assert.equal(await layer(`r.activeElement.title`), 'Reopen');
+      await press('Enter', 'Enter', '\r');
+      await sleep(400);
+      assert.equal(lineOf('b1b1'), bare.replace(' <!--', ' still here too <!--'));
+      await key('Escape', 'Escape');
+      await key('Escape', 'Escape');
+      assert.equal(await layer(`r.querySelector('.card')`), null);
+      // Editing an answered note opens it again, as before.
+      await reply('b1b1', ' → ask: which part?');
+      await openMark('b1b1');
       await type(' now');
-      assert.equal(lineOf('b1b1'), before.replace(/ → .*/, '').replace(' <!--', ' now <!--'));
+      assert.equal(lineOf('b1b1'), bare.replace(' <!--', ' still here too now <!--'));
     });
-    await check('Close on an answered note removes its line for good', async () => {
+    await check('Reopen from the list, one press; a save that fails leaves the note as it was', async () => {
+      await reply('b1b1', ' → ask: which part?');
+      const before = lineOf('b1b1');
+      const fromList = async () => { await openList(); await click(...await centre(`[...r.querySelectorAll('.list .open')].find((b) => b.textContent.includes('heavy'))`)); await sleep(200); };
+      await js(`window.__fetch = window.fetch; window.fetch = (u, o) => (o?.method === 'PATCH' ? Promise.resolve(new Response('', { status: 500 })) : window.__fetch(u, o))`);
+      await fromList();
+      await act('reopen');
+      assert.equal(lineOf('b1b1'), before);
+      assert.equal((await markState('b1b1'))[0], 'ask');
+      assert.deepEqual(await acts(), ['Reopen', 'Approve']);
+      assert.equal(await layer(`r.querySelector('.card .edit')`), null);
+      await js(`window.fetch = window.__fetch`);
+      await fromList();
+      await act('reopen');
+      assert.equal(lineOf('b1b1'), before.replace(/ → .*/, ''));
+      assert.equal((await markState('b1b1'))[0], 'open');
+      assert.ok(await layer(`r.activeElement === r.querySelector('.card .edit')`));
+      await key('Escape', 'Escape');
+      await key('Escape', 'Escape');
+    });
+    await check('Approve on an answered note removes its line for good', async () => {
       await openMark('e1e1');
       await act('close');
       await sleep(600);
@@ -890,7 +940,7 @@ else {
       assert.ok(inWindow(await boxed('.list')));
       assert.equal((await boxed('.list .dot')).width, 8);
       await inBoth('list');
-      const row = (text) => centre(`[...r.querySelectorAll('.list button')].find((b) => b.textContent.includes('${text}'))`);
+      const row = (text) => centre(`[...r.querySelectorAll('.list .open')].find((b) => b.textContent.includes('${text}'))`);
       await click(...await row('lost one'));
       await sleep(200);
       assert.equal(await layer(`r.querySelector('.list')`), null);
@@ -902,7 +952,9 @@ else {
       assert.equal(lineOf('g1g1'), undefined);
       await openList();
       await key('Tab', 'Tab');
-      assert.equal(await layer(`r.activeElement === r.querySelector('.list button')`), true);
+      assert.equal(await layer(`r.activeElement.textContent`), 'Approve all');
+      await key('Tab', 'Tab');
+      assert.equal(await layer(`r.activeElement === r.querySelector('.list .open')`), true);
       await key('Escape', 'Escape');
       assert.equal(await layer(`r.querySelector('.list')`), null);
     });
@@ -910,7 +962,7 @@ else {
       await js('scrollTo(0, 0)');
       fs.appendFileSync(file, ['- //evil.example/x · `#gone` "x" — off site <!-- id:ev11 -->', '- /.//evil.example/x · `#gone` "x" — dot path <!-- id:ev33 -->', '- javascript:window.__bad=1 · `#gone` "x" — script page <!-- id:ev22 -->', ''].join('\n'));
       await sleep(900);
-      const row = (text) => centre(`[...r.querySelectorAll('.list button')].find((b) => b.textContent.includes('${text}'))`);
+      const row = (text) => centre(`[...r.querySelectorAll('.list .open')].find((b) => b.textContent.includes('${text}'))`);
       for (const text of ['off site', 'script page', 'dot path']) {
         await openList();
         await click(...await row(text));
@@ -930,6 +982,173 @@ else {
       await sleep(1000);
       assert.equal(await layer(`r.querySelector('.card')`), null, 'opened once');
     });
+    // The file is put back as it was after these.
+    const kept = fs.readFileSync(file, 'utf8');
+    const note = (id, page, tail = '') => `- ${page} · \`h1\` "Fernway, a Markdown editor — café" — note ${id} <!-- id:${id} -->${tail}`;
+    const seed = async (...l) => { await key('Escape', 'Escape'); await forgetAll(); write(...l); await sleep(900); };
+    const ids = () => lines().map((l) => parseLine(l)?.id);
+    const listed = async () => (await rows()).map((x) => x[1].replace('note ', ''));
+    const head = () => layer(`(() => { const h = r.querySelector('.list .head'); return h && !h.hidden ? [h.querySelector('.count').textContent, !h.querySelector('.all').hidden] : null; })()`);
+    const bar = () => layer(`(() => { const b = r.querySelector('.list .undo'); return b && !b.hidden ? b.querySelector('.count').textContent : null; })()`);
+    const checkOf = (id) => `[...r.querySelectorAll('.list .row:not([inert])')].find((x) => x.textContent.includes('note ${id}')).querySelector('.check')`;
+    const approve = async (id) => { await click(...await centre(checkOf(id))); await sleep(300); };
+    const hit = async (cls) => { await click(...await centre(`r.querySelector('.list ${cls}')`)); await sleep(300); };
+    const DONE = ' → done: yes';
+    const mixed = [note('q1', '/', ' → ask: which?'), note('d1', '/', DONE), note('d2', '/other', DONE), note('d3', '/', DONE), note('p1', '/'), note('gone', '/', DONE)];
+    const seedMixed = async () => { await seed(...mixed); write(...mixed.slice(0, 5)); await sleep(900); };
+    await check('each answered row of the list has a check, open ones none; the header counts the done', async () => {
+      await seedMixed();
+      await openList();
+      assert.deepEqual(await listed(), ['q1', 'gone', 'd1', 'd2', 'd3', 'p1']);
+      assert.deepEqual(await layer(`[...r.querySelectorAll('.list .row')].map((x) => x.querySelector('.check')?.title || '')`), ['Approve', 'Close', 'Approve', 'Approve', 'Approve', '']);
+      assert.deepEqual(await head(), ['3 done', true]);
+      const b = await boxed('.list .check');
+      assert.ok(b.width >= 28 && b.height >= 28);
+      await inBoth('list-approve');
+    });
+    await check('approve one: gone from the list, its mark and the pill, the file untouched while Undo is there; Undo puts it back in its place', async () => {
+      const before = fs.readFileSync(file, 'utf8');
+      await approve('d1');
+      assert.equal(await layer(`r.querySelector('.card')`), null, 'the note is not opened');
+      assert.deepEqual(await listed(), ['q1', 'gone', 'd2', 'd3', 'p1']);
+      assert.equal(await bar(), '1 approved');
+      assert.deepEqual(await head(), ['2 done', true]);
+      assert.equal(await markState('d1'), null);
+      assert.equal(await pill(), '1 open · 4 to check');
+      fs.appendFileSync(file, 'a stray line\n'); // an event
+      await sleep(900);
+      assert.deepEqual(await listed(), ['q1', 'gone', 'd2', 'd3', 'p1']);
+      await approve('d3');
+      assert.equal(await bar(), '2 approved');
+      await inBoth('list-undo');
+      assert.equal(fs.readFileSync(file, 'utf8'), before + 'a stray line\n');
+      await hit('.undo button');
+      assert.deepEqual(await listed(), ['q1', 'gone', 'd1', 'd2', 'd3', 'p1']);
+      assert.equal(await bar(), null);
+      assert.equal((await markState('d1'))[0], 'done');
+      await sleep(6500);
+      assert.equal(fs.readFileSync(file, 'utf8'), before + 'a stray line\n');
+    });
+    await check('approve all: the done ones of both pages; Undo; then again, and they leave the file when the time ends', async () => {
+      const before = lines();
+      await hit('.all');
+      assert.deepEqual(await listed(), ['q1', 'gone', 'p1']);
+      assert.equal(await bar(), '3 approved');
+      assert.deepEqual(await head(), ['0 done', false]);
+      await sleep(1000);
+      assert.deepEqual(lines(), before);
+      await hit('.undo button');
+      assert.equal((await listed()).length, 6);
+      await hit('.all');
+      await sleep(6500);
+      assert.deepEqual(ids(), ['q1', 'p1']);
+      assert.equal(await bar(), null);
+      assert.equal(await head(), null);
+      assert.deepEqual(await listed(), ['q1', 'gone', 'p1']);
+      await approve('gone');
+      assert.equal(await bar(), '1 closed');
+      await key('Escape', 'Escape');
+      await sleep(300);
+      assert.ok(!(await get()).some((n) => n.id === 'gone'));
+    });
+    await check('approved ones leave the file when the list closes, when a row is opened and when the page goes', async () => {
+      await seedMixed();
+      await openList();
+      await approve('d1');
+      await key('Escape', 'Escape');
+      await sleep(400);
+      assert.deepEqual(ids(), ['q1', 'd2', 'd3', 'p1']);
+      await openList();
+      await approve('d3');
+      await click(...await centre(`[...r.querySelectorAll('.list .open')].find((b) => b.textContent.includes('note q1'))`));
+      await sleep(400);
+      assert.deepEqual(ids(), ['q1', 'd2', 'p1']);
+      assert.ok(await layer(`!!r.querySelector('.card')`));
+      const many = Array.from({ length: 40 }, (_, i) => note('m' + i, '/', DONE));
+      await seed(...many, note('p1', '/'));
+      await openList();
+      await hit('.all');
+      assert.equal(await bar(), '40 approved');
+      assert.equal(lines().length, 41);
+      await send('Page.navigate', { url: 'about:blank' });
+      await sleep(1500);
+      assert.deepEqual(ids(), ['p1']);
+      await send('Page.navigate', { url: base + '/' });
+      await sleep(1000);
+    });
+    await check('approved, then changed in the file: back in the list, not deleted; a DELETE that fails brings its note back', async () => {
+      await seedMixed();
+      await openList();
+      await hit('.all');
+      write(note('q1', '/', ' → ask: which?'), note('d1', '/'), note('d2', '/other', ' → ask: sure?'), note('d3', '/', DONE), note('p1', '/'));
+      await sleep(900);
+      assert.equal(await bar(), '1 approved');
+      assert.deepEqual((await listed()).sort(), ['d1', 'd2', 'gone', 'p1', 'q1']);
+      await js(`window.__fetch = window.fetch; window.fetch = (u, o) => (o?.method === 'DELETE' ? Promise.reject(new Error('down')) : window.__fetch(u, o))`);
+      await key('Escape', 'Escape');
+      await sleep(400);
+      assert.deepEqual(ids(), ['q1', 'd1', 'd2', 'd3', 'p1']);
+      assert.equal((await markState('d3'))[0], 'done');
+      await js(`window.fetch = window.__fetch`);
+      await openList();
+      await approve('d3');
+      await key('Escape', 'Escape');
+      await sleep(400);
+      assert.deepEqual(ids(), ['q1', 'd1', 'd2', 'p1']);
+    });
+    await check('keyboard: Return and Space press the checks, the focus goes to the next one; with the last row gone only the Undo bar stays, then the list closes', async () => {
+      await seed(note('d1', '/', DONE), note('d2', '/', DONE), note('d3', '/', DONE));
+      await openList();
+      for (let i = 0; i < 3; i++) await key('Tab', 'Tab'); // Approve all, the first row, its check
+      const on = () => layer(`r.activeElement?.closest('.row')?.querySelector('.text').textContent || r.activeElement?.textContent`);
+      assert.ok(await layer(`r.activeElement.className === 'check'`));
+      await press('Enter', 'Enter', '\r');
+      assert.equal(await on(), 'note d2');
+      await sleep(300);
+      await press('Space', ' ', ' ');
+      assert.equal(await on(), 'note d3');
+      assert.equal(await bar(), '2 approved');
+      await sleep(300);
+      await press('Space', ' ', ' ');
+      assert.equal(await on(), 'Undo');
+      await sleep(300);
+      assert.deepEqual([await listed(), await head(), await bar()], [[], null, '3 approved']);
+      assert.ok((await boxed('.list')).height < 60, 'only the bar');
+      await press('Enter', 'Enter', '\r');
+      assert.equal(await on(), 'note d1');
+      assert.equal((await listed()).length, 3);
+      await hit('.all');
+      assert.equal(lines().length, 3);
+      await sleep(6500);
+      assert.equal(await layer(`r.querySelector('.list') || r.querySelector('.pill')`), null);
+      assert.deepEqual(lines(), []);
+    });
+    await check('a list of 40: the scroll stays and the next row comes under the pointer; no row flickers while they leave the file', async () => {
+      await seed(...Array.from({ length: 40 }, (_, i) => note('m' + i, i % 3 ? '/' : '/other', DONE)), note('p1', '/'));
+      await openList();
+      await layer(`r.querySelector('.list .rows').scrollTop = 600`);
+      const top = await layer(`r.querySelector('.list .rows').scrollTop`);
+      const first = await layer(`Math.ceil(600 / r.querySelector('.list .row').offsetHeight) + 1`);
+      const [x, y] = await centre(checkOf('m' + first));
+      for (let i = 0; i < 4; i++) { await click(x, y); await sleep(250); }
+      assert.equal(await bar(), '4 approved');
+      assert.deepEqual((await listed()).slice(first - 1, first + 1), ['m' + (first - 1), 'm' + (first + 4)]);
+      assert.equal(await layer(`r.querySelector('.list .rows').scrollTop`), top);
+      await hit('.all');
+      assert.equal(await bar(), '40 approved');
+      await hit('.undo button');
+      assert.equal((await listed()).length, 41);
+      assert.equal(await layer(`r.querySelector('.list .rows').scrollTop`), top);
+      await hit('.all');
+      await js(`(() => { const r = document.querySelector('hostnote-layer').shadowRoot; window.__most = 0; const watch = () => { window.__most = Math.max(window.__most, r.querySelectorAll('.list .row').length, r.querySelectorAll('.mark').length); requestAnimationFrame(watch); }; watch(); })()`);
+      await sleep(7500);
+      assert.equal(await js('window.__most'), 1);
+      assert.deepEqual(ids(), ['p1']);
+    });
+    await key('Escape', 'Escape');
+    await forgetAll();
+    fs.writeFileSync(file, kept);
+    await sleep(900);
     await check('Delete on the card removes the line', async () => {
       await key('KeyN', 'n');
       await sleep(100);
