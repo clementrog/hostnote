@@ -1,6 +1,6 @@
 {
   "name": "hostnote",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Point at what's wrong on your running app. Your coding agent fixes it.",
   "keywords": ["notes", "review", "dev-server", "proxy", "agent", "tailscale"],
   "license": "MIT",
