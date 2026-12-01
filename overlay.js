@@ -34,13 +34,12 @@
     .line.lit { background: var(--lit); }
     .box { position: fixed; border: 1.5px solid var(--mark); border-radius: 3px; background: var(--fill); pointer-events: none; }
     .box.lit { border-color: var(--lit); }
-    .card { position: fixed; z-index: 2; display: flex; flex-direction: column; max-width: min(360px, calc(100vw - 8px)); max-height: calc(100vh - 8px);
-      padding: 7px 10px 5px 10px; background: var(--bg); color: var(--text); border: 1px solid var(--sep); border-radius: 6px;
+    .card { position: fixed; z-index: 2; display: flex; flex-direction: column; width: 480px; max-width: calc(100vw - 8px); max-height: calc(100vh - 8px);
+      padding: 12px 16px 8px 18px; font-size: 16px; line-height: 24px; background: var(--bg); color: var(--text); border: 1px solid var(--sep); border-radius: 6px;
       box-shadow: 0 4px 16px rgba(0,0,0,.12), 0 1px 3px rgba(0,0,0,.08); pointer-events: auto; }
-    .card.pinned { width: 420px; max-width: calc(100vw - 8px); padding: 10px 14px 7px 16px; font-size: 15px; line-height: 1.45; }
     .card::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; background: var(--mark); }
     .card .text { cursor: text; }
-    .card .text, textarea { min-height: 0; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .card .text, textarea { min-height: 72px; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; }
     .card[data-state=removed] .text { cursor: default; }
     .card .reply { flex: none; max-height: 40vh; margin-top: 6px; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text2); }
     .card .reply b { color: var(--text); font-weight: 600; }
@@ -50,7 +49,7 @@
     .card .acts button:hover { color: var(--text); background: var(--sep); }
     button:focus-visible { outline: 2px solid var(--lit) !important; }
     .card .acts svg { display: block; }
-    .field { position: fixed; z-index: 2; display: flex; flex-direction: column; width: 320px; max-height: calc(100vh - 8px); padding: 5px 8px; background: var(--bg); color: var(--text); border: 1px solid var(--sep);
+    .field { position: fixed; z-index: 2; display: flex; flex-direction: column; width: 480px; max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); padding: 12px 16px; font-size: 16px; line-height: 24px; background: var(--bg); color: var(--text); border: 1px solid var(--sep);
       border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); pointer-events: auto; }
     textarea { display: block; width: 100%; margin: 0; padding: 0; border: 0; outline: 0; resize: none; background: none; font: inherit; color: var(--text); }
     textarea::placeholder { color: var(--text2); }
@@ -423,7 +422,8 @@
     if (n.kind === 'text') d.lines = [];
     d.mark.addEventListener('mouseenter', () => { d.hover = true; cancelHide(); if (!card?.pinned) showCard(n.id, false); schedule(); });
     d.mark.addEventListener('mouseleave', () => { d.hover = false; laterHide(); schedule(); });
-    d.mark.addEventListener('click', (e) => { e.stopPropagation(); showCard(n.id, true); });
+    d.mark.addEventListener('mousedown', (e) => e.preventDefault()); // the field keeps its focus, and what is typed in it
+    d.mark.addEventListener('click', (e) => { e.stopPropagation(); showCard(n.id, true); editCard(); });
     return d;
   }
 
@@ -561,17 +561,17 @@
         await fetch(`${API}/notes/${n.id}`, { method: 'POST' }).catch(() => {});
         load();
       });
-    } else button('reopen', 'Reopen', editCard);
+    } else button('reopen', 'Reopen', () => editCard(true));
     button('close', 'Close', close);
   }
 
   function hideCard() { cancelHide(); card?.el.remove(); card = null; schedule(); }
 
   // The card's text becomes a field of the same size: Return saves, Escape or a click elsewhere
-  // cancels. Saving an answered note opens it again, even with the same text.
-  function editCard() {
+  // cancels. Saving an answered note opens it again; with the same text, only when Reopen was pressed.
+  function editCard(reopen = false) {
     const n = card && notes.find((x) => x.id === card.id);
-    if (!n || card.edit) return;
+    if (!n || card.edit || stateOf(n) === 'removed') return;
     const c = card;
     c.pinned = true;
     cancelHide();
@@ -581,8 +581,6 @@
     input.spellcheck = true;
     input.value = n.note;
     c.edit = input;
-    placeCard(); // pinned, so the field opens on the text as it wraps there
-    const scrolled = text.scrollTop;
     text.style.display = 'none';
     text.after(input);
     const end = () => {
@@ -597,7 +595,7 @@
       const note = oneLine(input.value);
       end();
       // Empty keeps the old text: no note is deleted by accident.
-      if (!note || (note === n.note && !n.reply)) return;
+      if (!note || (note === n.note && !(reopen && n.reply))) return;
       try {
         const res = await fetch(`${API}/notes/${n.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ note }) });
         if (res.ok) {
@@ -612,14 +610,13 @@
     input.focus({ preventScroll: true });
     input.setSelectionRange(input.value.length, input.value.length);
     placeCard();
-    input.scrollTop = scrolled;
+    input.scrollTop = input.scrollHeight; // the cursor, at the end, in sight
     schedule();
   }
 
   function placeCard() {
     const d = drawn.get(card.id);
     let anchor;
-    card.el.classList.toggle('pinned', card.pinned);
     if (card.edit) grow(card.edit);
     tone(card.el, d?.at ? d.dark : pageDark());
     if (d?.at) anchor = d.mark.getBoundingClientRect();

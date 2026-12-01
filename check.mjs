@@ -455,16 +455,15 @@ else {
       await key('Escape', 'Escape');
       assert.equal(await layer(`r.querySelector('.card')`), null);
     });
-    await check('click a mark, click its text, type, Return: only that line\'s text changes; C and N type', async () => {
+    await check('click a mark: the cursor is at the end of its text; type, Return: only that line\'s text changes; C and N type', async () => {
       const before = fs.readFileSync(file, 'utf8');
       await click(...await centre(`r.querySelector('.mark[data-id="t1t1"]')`));
-      assert.equal(await layer(`r.querySelector('.card .text')?.textContent`), 'shorter title');
-      await click(...await centre(`r.querySelector('.card .text')`));
       assert.deepEqual(await layer(`(() => { const i = r.querySelector('.card .edit'); return [r.activeElement === i, i.value, i.selectionStart]; })()`), [true, 'shorter title', 13]);
       assert.equal(await layer(`getComputedStyle(r.querySelector('.card .edit')).color`), await layer(`getComputedStyle(r.querySelector('.card')).color`));
       await typeKey('KeyC', 'c');
+      await click(...await centre(`r.querySelector('.mark[data-id="t1t1"]')`));
       await typeKey('KeyN', 'n');
-      assert.equal(await layer(`r.querySelector('.card .edit').value`), 'shorter titlecn');
+      assert.equal(await layer(`r.querySelector('.card .edit').value`), 'shorter titlecn', 'another click on the mark keeps what is typed');
       assert.equal(await layer(`r.querySelector('.field')`), null);
       await shot('edit.png');
       await type(' now');
@@ -498,20 +497,17 @@ else {
     const inWindow = (b) => b.left >= 0 && b.top >= 0 && b.right <= 1000 && b.bottom <= 700;
     const LONG = 'The pricing block is hard to scan. '.repeat(12).trim();
     const setNote = async (text) => { fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/— [^—]* <!-- id:t1t1 -->/, `— ${text} <!-- id:t1t1 -->`)); await sleep(700); };
-    await check('a long note: compact on hover; pinned it is larger, whole, and the same size while edited', async () => {
+    await check('a long note: large and whole on hover, the same size while edited', async () => {
       await setNote(LONG);
       const [x, y] = await centre(`r.querySelector('.mark[data-id="t1t1"]')`);
       await mouse('mouseMoved', x, y);
       await sleep(100);
-      assert.ok((await boxed('.card')).width <= 360 && (await boxed('.card .text')).font.includes('13px'));
+      const card = await boxed('.card'), text = await boxed('.card .text');
+      assert.equal(card.width, 480);
+      assert.ok(text.font.includes('16px'), text.font);
+      assert.ok(text.hidden <= 0 && text.height > 100 && inWindow(card), JSON.stringify([card, text]));
       await shot('hover-long.png');
       await click(x, y);
-      const card = await boxed('.card'), text = await boxed('.card .text');
-      assert.equal(card.width, 420);
-      assert.ok(text.font.includes('15px'), text.font);
-      assert.ok(text.hidden <= 0 && text.height > 100 && inWindow(card), JSON.stringify([card, text]));
-      await shot('pinned-long.png');
-      await click(...await centre(`r.querySelector('.card .text')`));
       const edit = await boxed('.card .edit');
       assert.ok(edit.hidden <= 0, 'all lines shown while editing');
       for (const k of ['left', 'top', 'width', 'height', 'font']) assert.equal(edit[k], text[k], k);
@@ -550,6 +546,7 @@ else {
       await mouse('mouseReleased', 500, 650, ALT);
       await sleep(100);
       const one = await boxed('.field');
+      assert.ok(one.width === 480 && one.height > 90 && (await boxed('.field textarea')).font.includes('16px'), JSON.stringify(one));
       await send('Input.insertText', { text: LONG });
       await sleep(100);
       const all = await boxed('.field');
@@ -826,9 +823,12 @@ else {
       assert.match(await layer(`r.querySelector('.card .reply').textContent`), /^Question: which part/);
       await inBoth('card-ask');
     });
-    await check('Reopen: Escape leaves the reply, Return with the same text takes it away', async () => {
+    await check('Reopen: Escape leaves the reply, Return with the same text takes it away; not from a click on the mark', async () => {
       await openMark('b1b1');
       const before = lineOf('b1b1');
+      await key('Enter', 'Enter');
+      await sleep(400);
+      assert.equal(lineOf('b1b1'), before, 'a Return with nothing typed leaves the reply');
       await act('reopen');
       await key('Escape', 'Escape');
       await sleep(200);
@@ -857,6 +857,7 @@ else {
       await openMark('t1t1');
       assert.match(await layer(`r.querySelector('.card .reply').textContent`), /^Removed without a reply$/);
       assert.deepEqual(await acts(), ['Put back', 'Close']);
+      assert.equal(await layer(`r.querySelector('.card .edit')`), null);
       await inBoth('card-removed');
       await click(...await centre(`r.querySelector('.card .text')`));
       assert.equal(await layer(`r.querySelector('.card .edit')`), null);
@@ -924,7 +925,7 @@ else {
       await click(...await row('another page'));
       await sleep(1000);
       assert.equal(await js('location.pathname'), '/other');
-      assert.equal(await layer(`r.querySelector('.card.pinned .text')?.textContent`), 'another page');
+      assert.equal(await layer(`r.querySelector('.card .text')?.textContent`), 'another page');
       await js(`location.assign('/')`);
       await sleep(1000);
       assert.equal(await layer(`r.querySelector('.card')`), null, 'opened once');
@@ -987,7 +988,6 @@ else {
       assert.deepEqual(kept.map((n) => [n.kind, n.note]), [['element', 'old w'], ['box', 'old a']]);
       assert.equal(await pill(), '2 open');
       await openMark('n0');
-      await click(...await centre(`r.querySelector('.card .text')`));
       await type(' more');
       assert.equal(kept[0].note, 'old w more');
       await act('del');

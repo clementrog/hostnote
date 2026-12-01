@@ -65,7 +65,7 @@ Open the URL it prints instead of your dev server's. Add `--tailnet` to also ser
 
 Select some text and an **Add note** button shows above it: click it, or press C.
 
-Click a mark to open its note. Click the text to edit it, Return to save. The keys do nothing while you type in a field of the page.
+Click a mark to open its note with the cursor at the end of the text. Return saves. The keys do nothing while you type in a field of the page.
 
 Once the agent has replied, **Close** removes the line and **Reopen** makes the note open again. A line that leaves the file any other way stays on the page as removed, with **Put back**, until you stop hostnote.
 
