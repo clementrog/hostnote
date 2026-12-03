@@ -20,7 +20,7 @@
 
 hostnote puts a notes layer on your local dev server. Click an element, select some text or draw a box, and type what's wrong. Your agent gets the exact spot, not your best description of it.
 
-Each note is one line in `.hostnote.md`. Say "do my notes": the agent makes each change and writes its reply at the end of the line. The note turns green on the page, or blue when the agent has a question, and stays there until you approve it.
+Each note is one line in `.hostnote.md`. Say "Read my feedbacks and fix": the agent makes each change and writes its reply at the end of the line. The note turns green on the page, or blue when the agent has a question, and stays there until you approve it.
 
 - **Any stack.** hostnote is a proxy in front of your dev server. Nothing to install in your app, and hot reload keeps working.
 - **Any agent.** Claude Code, Codex, or any agent that can read a file in your project.
@@ -76,7 +76,7 @@ The count at the bottom right, such as `3 open · 2 to check`, covers every page
 Add this to your `AGENTS.md` or `CLAUDE.md`:
 
 ```md
-When I say "do my notes", read `.hostnote.md` and act on each line with no `→` reply. Then append ` → done: what changed` to the end of that line, or ` → ask: your question` if you could not do it or are unsure. Never delete a line.
+When I say "Read my feedbacks and fix", read `.hostnote.md` and act on each line with no `→` reply. Then append ` → done: what changed` to the end of that line, or ` → ask: your question` if you could not do it or are unsure. Never delete a line.
 ```
 
 A note looks like this:
