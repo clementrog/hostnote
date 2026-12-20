@@ -8,8 +8,11 @@ import os from 'node:os';
 import dns from 'node:dns';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { connectAgent } from './agent.mjs';
+import { startHandoff } from './handoff.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT_TAG = Buffer.from('<script src="/__hostnote/overlay.js"></script>');
@@ -22,7 +25,7 @@ const HEADER = '<!-- Notes left on the running app with hostnote, one per line. 
 const Q = (name) => `"(?<${name}>(?:[^"\\\\]|\\\\.)*)"`;
 const LINE = new RegExp(
   '^- (?<page>\\S+) · (?:' +
-    `text ${Q('tText')} in \`(?<tSel>[^\`]*)\`` + '|' +
+    `text ${Q('tText')} in \`(?<tSel>[^\`]*)\`(?:, at (?<offset>\\d+) of (?<length>\\d+))?` + '|' +
     `(?:(?<eFlag>layout) |add (?<place>before|after|in) )?\`(?<eSel>[^\`]*)\` ${Q('eText')}(?: (?<ew>\\d+)×(?<eh>\\d+) at (?<ex>-?\\d+),(?<ey>-?\\d+))?` + '|' +
     '(?:(?<bFlag>layout|add) )?box (?<bx>-?\\d+),(?<by>-?\\d+) (?<bw>\\d+)×(?<bh>\\d+) in `(?<bSel>[^`]*)`' +
   ')(?:, window (?<winW>\\d+)×(?<winH>\\d+))? — (?<note>.*) <!-- id:(?<id>[a-z0-9]+) -->(?<tail>\\s*→\\s*(?<reply>.*?))?\\s*$', 'd');
@@ -39,9 +42,9 @@ const noteText = (s) => oneLine(s).replace(/-->/g, '-- >').replace(/<!--/g, '< !
 export function parseLine(line) {
   const g = LINE.exec(line)?.groups;
   if (!g) return null;
-  const n = { id: g.id, page: g.page, note: g.note, reply: g.reply || undefined };
+  const n = { id: g.id, page: g.page, note: g.note, reply: g.reply };
   const win = g.winW && { winW: +g.winW, winH: +g.winH };
-  if (g.tSel !== undefined) return { ...n, kind: 'text', selector: g.tSel, text: unquote(g.tText) };
+  if (g.tSel !== undefined) return { ...n, kind: 'text', selector: g.tSel, text: unquote(g.tText), ...(g.offset && { offset: +g.offset, length: +g.length }) };
   if (g.bSel !== undefined) return { ...n, kind: 'box', flag: g.bFlag, selector: g.bSel, x: +g.bx, y: +g.by, w: +g.bw, h: +g.bh, ...win };
   const size = g.ew && { x: +g.ex, y: +g.ey, w: +g.ew, h: +g.eh };
   return { ...n, kind: 'element', flag: g.place ? 'add' : g.eFlag, place: g.place, selector: g.eSel, text: unquote(g.eText), ...size, ...win };
@@ -54,8 +57,10 @@ export function formatLine(n) {
   const at = `${px(n.x)},${px(n.y)}`, size = `${Math.max(1, px(n.w))}×${Math.max(1, px(n.h))}`;
   const win = n.flag === 'layout' ? `, window ${px(n.winW)}×${px(n.winH)}` : '';
   let on;
-  if (n.kind === 'text') on = `text ${quote(oneLine(n.text).slice(0, 300))} in ${selector}`;
-  else if (n.kind === 'box') on = `${['layout', 'add'].includes(n.flag) ? n.flag + ' ' : ''}box ${at} ${size} in ${selector}${win}`;
+  if (n.kind === 'text') {
+    on = `text ${quote(oneLine(n.text).slice(0, 300))} in ${selector}`;
+    if (Number.isInteger(n.offset) && Number.isInteger(n.length)) on += `, at ${n.offset} of ${n.length}`;
+  } else if (n.kind === 'box') on = `${['layout', 'add'].includes(n.flag) ? n.flag + ' ' : ''}box ${at} ${size} in ${selector}${win}`;
   else {
     on = `${selector} ${quote(oneLine(n.text).slice(0, 60))}`;
     if (n.flag === 'layout') on = `layout ${on} ${size} at ${at}${win}`;
@@ -66,6 +71,12 @@ export function formatLine(n) {
 
 // A line that names a note, even when it no longer parses.
 const holds = (line, id) => { const n = parseLine(line); return n ? n.id === id : new RegExp(`<!--\\s*id:\\s*${id}\\b`).test(line); };
+
+// A page sends this back in If-Match. Closing a removed note must never delete a restored line.
+function snapshot(line, removed = false, remnant) {
+  const hash = createHash('sha256').update(JSON.stringify([line, removed, remnant])).digest('base64url');
+  return { ...parseLine(line), removed: removed || undefined, etag: `"${hash}"` };
+}
 
 export function store(file) {
   const read = () => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
@@ -92,38 +103,50 @@ export function store(file) {
     fs.appendFileSync(file, prefix + line + '\n');
     sync();
   }
+  // Compare and write from the same read. A duplicate id leaves no safe line to act on.
+  function target(id, expected) {
+    const lines = sync();
+    const i = lines.findIndex((l) => holds(l, id));
+    if (i >= 0 && lines.some((l, j) => j > i && holds(l, id))) return { error: 409 };
+    const line = known.get(id) ?? removed.get(id);
+    if (expected !== undefined && (!line || snapshot(line, removed.has(id), removed.has(id) ? lines[i] : undefined).etag !== expected)) return { error: 412 };
+    return { lines, i };
+  }
   return {
     file,
     sync,
     list() {
-      sync();
-      return [...[...known.values()].map(parseLine), ...[...removed.values()].map((l) => ({ ...parseLine(l), removed: true }))];
+      const lines = sync();
+      return [...[...known.values()].map((l) => snapshot(l)),
+        ...[...removed].map(([id, l]) => snapshot(l, true, lines.find((s) => holds(s, id))))];
     },
     add(n) {
       const id = Math.random().toString(36).slice(2, 6);
       const line = formatLine({ ...n, id });
       append(line);
-      return { ...parseLine(line) };
+      return snapshot(line);
     },
-    remove(id) {
-      const lines = sync();
+    remove(id, expected) {
+      const { lines, i, error } = target(id, expected);
+      if (error) return { error };
+      if (i >= 0) { lines.splice(i, 1); fs.writeFileSync(file, lines.join('\n')); }
       known.delete(id);
       removed.delete(id);
-      const kept = lines.filter((l) => !holds(l, id));
-      if (kept.length !== lines.length) fs.writeFileSync(file, kept.join('\n'));
+      return { ok: true };
     },
     // Only the note's text changes, and its reply goes: the note is open again. The rest of its
     // line and every other line stay as they are.
-    edit(id, note) {
-      const lines = sync();
-      const i = lines.findLastIndex((l) => parseLine(l)?.id === id);
-      if (i < 0) return null;
+    edit(id, note, expected) {
+      const { lines, i, error } = target(id, expected);
+      if (error) return { error };
+      if (!known.has(id)) return { error: 404 };
       const at = LINE.exec(lines[i]).indices.groups;
       let line = lines[i];
       if (at.tail) line = line.slice(0, at.tail[0]) + line.slice(at.tail[1]);
       lines[i] = line.slice(0, at.note[0]) + noteText(note) + line.slice(at.note[1]);
       fs.writeFileSync(file, lines.join('\n'));
-      return parseLine(lines[i]);
+      known.set(id, lines[i]);
+      return snapshot(lines[i]);
     },
     // A removed note's line again: in place of what is left of it, else at the end.
     putBack(id) {
@@ -157,7 +180,7 @@ const reachable = (port) => new Promise((done) => {
   s.once('error', () => done(false));
 });
 
-const listen = (server, port, host) => new Promise((done, fail) => {
+export const listen = (server, port, host) => new Promise((done, fail) => {
   const onError = (e) => { server.off('listening', onOk); e.code === 'EADDRINUSE' ? done(false) : fail(e); };
   const onOk = () => { server.off('error', onError); done(true); };
   server.once('error', onError).once('listening', onOk).listen(port, host);
@@ -235,7 +258,7 @@ function decode(body, encoding) {
   }
 }
 
-export async function start({ target, listenFrom = target + 1000, folder = projectFolder(target), quiet = false, tailnet = false, interfaces }) {
+export async function start({ target, listenFrom = target + 1000, folder = projectFolder(target), quiet = false, tailnet = false, interfaces, agent = null }) {
   // With --tailnet, the proxy also listens on this machine's Tailscale addresses, and nowhere else.
   const ts = tailnet ? tailnetAddresses(interfaces) : { v4: [], v6: [] };
   if (tailnet && !ts.v4.length) throw new Error('--tailnet: this machine has no Tailscale address. Is Tailscale connected?');
@@ -246,6 +269,7 @@ export async function start({ target, listenFrom = target + 1000, folder = proje
   const notes = store(path.join(folder, '.hostnote.md'));
   const overlay = path.join(here, 'overlay.js');
   const clients = new Set();
+  let handoff = null;
   const changed = () => { for (const c of clients) c.write('data: change\n\n'); };
   notes.sync();
   const onFile = () => { notes.sync(); changed(); };
@@ -258,26 +282,25 @@ export async function start({ target, listenFrom = target + 1000, folder = proje
       res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
       return res.end(fs.readFileSync(overlay));
     }
+    if (url.pathname === '/__hostnote/agent' && req.method === 'GET') return json(200, handoff?.info(req.headers.host) ?? null);
     if (url.pathname === '/__hostnote/notes' && req.method === 'GET') return json(200, notes.list());
-    if (url.pathname === '/__hostnote/notes' && req.method === 'POST') {
-      let body = '';
-      for await (const chunk of req) body += chunk;
-      let n;
-      try { n = JSON.parse(body); } catch { return json(400, { error: 'bad json' }); }
-      if (!oneLine(n.note)) return json(400, { error: 'empty note' });
-      return json(200, notes.add(n));
-    }
     const one = /^\/__hostnote\/notes\/([a-z0-9]+)$/.exec(url.pathname);
     if (one && req.method === 'POST') { notes.putBack(one[1]); changed(); return json(200, { ok: true }); }
-    if (one && req.method === 'DELETE') { notes.remove(one[1]); changed(); return json(200, { ok: true }); }
-    if (one && req.method === 'PATCH') {
+    const expected = req.headers['if-match'];
+    const result = (v) => v.error ? json(v.error, { error: ({ 404: 'gone', 409: 'duplicate id', 412: 'note changed' })[v.error] }) : json(200, v);
+    if (one && req.method === 'DELETE') {
+      const removed = notes.remove(one[1], expected);
+      if (removed.ok) changed();
+      return result(removed);
+    }
+    if ((url.pathname === '/__hostnote/notes' && req.method === 'POST') || (one && req.method === 'PATCH')) {
       let body = '';
+      req.setEncoding('utf8');
       for await (const chunk of req) body += chunk;
       let n;
       try { n = JSON.parse(body); } catch { return json(400, { error: 'bad json' }); }
-      if (!noteText(n.note)) return json(400, { error: 'empty note' });
-      const edited = notes.edit(one[1], n.note);
-      return edited ? json(200, edited) : json(404, { error: 'gone' });
+      if (!noteText(n?.note)) return json(400, { error: 'empty note' });
+      return result(one ? notes.edit(one[1], n.note, expected) : notes.add(n));
     }
     if (url.pathname === '/__hostnote/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
@@ -361,6 +384,10 @@ export async function start({ target, listenFrom = target + 1000, folder = proje
     if (!busy) break;
     for (const s of servers) s.close();
   }
+  if (agent) {
+    const hosts = servers.map((s) => s.address().address);
+    handoff = await startHandoff({ agent, notes, hosts, tsName }).catch(() => null);
+  }
   const tailnetUrl = tailnet ? `http://${tsName || ts.v4[0]}:${port}` : null;
   if (!quiet) {
     console.log(`hostnote: localhost:${target} with notes at http://localhost:${port}`);
@@ -368,6 +395,7 @@ export async function start({ target, listenFrom = target + 1000, folder = proje
     console.log(`notes: ${notes.file}`);
   }
   const close = () => {
+    handoff?.close();
     fs.unwatchFile(notes.file, onFile);
     for (const c of clients) c.end();
     for (const s of servers) { s.closeAllConnections?.(); s.close(); }
@@ -388,7 +416,9 @@ async function main() {
     console.error(`hostnote: nothing listens on localhost:${target}. Start the dev server first.`);
     process.exit(1);
   }
-  try { await start({ target, tailnet }); } catch (e) {
+  const folder = projectFolder(target);
+  const agent = await connectAgent(folder).catch(() => null);
+  try { await start({ target, tailnet, folder, agent }); } catch (e) {
     console.error(`hostnote: ${e.message}`);
     process.exit(1);
   }

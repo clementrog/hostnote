@@ -20,7 +20,7 @@
 
 hostnote puts a notes layer on your local dev server. Click an element, select some text or draw a box, and type what's wrong. Your agent gets the exact spot, not your best description of it.
 
-Each note is one line in `.hostnote.md`. Say "Read my feedbacks and fix": the agent makes each change and writes its reply at the end of the line. The note turns green on the page, or blue when the agent has a question, and stays there until you approve it.
+Each note is one line in `.hostnote.md`. Ask your agent to read the file and make the changes. Its reply shows up on the page, green for a fix or blue for a question. You decide when to close the note.
 
 - **Any stack.** hostnote is a proxy in front of your dev server. Nothing to install in your app, and hot reload keeps working.
 - **Any agent.** Claude Code, Codex, or any agent that can read a file in your project.
@@ -63,17 +63,27 @@ Open the URL it prints instead of your dev server's. Add `--tailnet` to also ser
 | N / ⇧N | Next / previous note. |
 | Escape | Cancel. |
 
-Select some text and an **Add note** button shows above it: click it, or press C.
+Select some text and an **Add note** button appears above it. Click it or press C. With a touchscreen, tap **+ Note** (or **+** beside the count), choose **Note**, **Layout** or **Add**, then tap the page. Tap **Save** or **Cancel** when you're finished.
 
-Click a mark to open its note with the cursor at the end of the text. Return saves. The keys do nothing while you type in a field of the page.
+Click a mark to edit the note. On a touchscreen, tap the mark, then the note text. Return saves. The keys do nothing while you type in a field of the page.
 
-Once the agent has replied, **Approve** removes the line and **Reopen** makes the note open again. A line that leaves the file any other way stays on the page as removed, with **Put back**, until you stop hostnote.
+### Review replies
 
-The count at the bottom right, such as `3 open · 2 to check`, covers every page. Click it to list every note. The check on a row approves it and **Approve all** approves every done note, with a few seconds to undo.
+The count at the bottom right covers every page. Click it to see the list. If the words you marked have changed, **Text changed** shows the old quote at the original element. When hostnote can't place the mark reliably, the note stays in the list.
 
-### Tell your agent
+Use **Answer** on a blue question. Saving puts your request, the question and your answer on one open line. **Reopen** clears a reply straight away so you can explain what still needs work. A line removed outside hostnote stays available under **Put back** until you stop hostnote.
 
-Add this to your `AGENTS.md` or `CLAUDE.md`:
+**Approve** removes a note. **Approve all** covers every page and takes only replies starting with `done:` followed by an explanation. Other replies marked **Check reply** need individual approval. You have six seconds to undo an approval. Closing the list or leaving the page ends Undo early.
+
+### Send open notes to your agent
+
+Ask the session you want to work with to start hostnote. In a Rex pane, hostnote can recognize Codex, Claude Code, Grok and agy. Open the count and choose **Send to Codex** (or the agent shown). A separate tab shows the open notes across all pages. Review them and confirm there. The request asks the original session to read `.hostnote.md`.
+
+For Codex and Claude Code, hostnote checks the conversation. For Grok and agy, it can only check that the original terminal process is still running. If you switch conversations in that process, restart hostnote from the conversation you want to use.
+
+If hostnote can't identify the session, choose **Copy request** and paste it into your agent. If the browser blocks copying, select the text below the button. If delivery is uncertain, check the original session before trying again.
+
+For any agent that can read the file, you can also add this to your `AGENTS.md` or `CLAUDE.md`.
 
 ```md
 When I say "Read my feedbacks and fix", read `.hostnote.md` and act on each line with no `→` reply. Then append ` → done: what changed` to the end of that line, or ` → ask: your question` if you could not do it or are unsure. Never delete a line.
@@ -89,7 +99,9 @@ Don't want notes in git? Add `.hostnote.md` to your `.gitignore`.
 
 ## Is it safe?
 
-hostnote listens on `127.0.0.1` only, plus your Tailscale address with `--tailnet`. It refuses requests under unknown domain names, which blocks DNS rebinding, and other sites cannot read or write your notes. To load its script, it drops the page's Content-Security-Policy header, so don't use it to judge your CSP.
+hostnote listens on `127.0.0.1` and, with `--tailnet`, your Tailscale address. Use it with apps and devices you trust. Anyone who can reach the review can edit notes and, when an agent is connected, confirm a request to change your project. The confirmation page uses a separate port on the same machine.
+
+hostnote rejects unknown domain names and requests from other sites. To load its script, it drops the page's Content-Security-Policy header, so don't use it to judge your CSP.
 
 ## Contributing
 

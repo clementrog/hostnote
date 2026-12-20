@@ -1,0 +1,182 @@
+// The browser never supplies a pane, command or prompt. Bind once to the agent that started us.
+import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { promisify } from 'node:util';
+
+const exec = promisify(execFile);
+const run = async (tool, args) => (await exec(tool, args, { timeout: 3000 })).stdout;
+const rex = (...args) => run('rex', ['--autostart=false', ...args]);
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const labels = { codex: 'Codex', claude: 'Claude Code', grok: 'Grok', agy: 'agy' };
+
+function agentName(fg) {
+  if (Object.hasOwn(labels, fg.name)) return fg.name;
+  if (fg.name === 'antigravity') return 'agy';
+  if (/^grok-[\d.]+-(macos|linux)-(aarch64|x86_64)$/.test(fg.name)) return 'grok';
+  if (/^\d+\.\d+\.\d+$/.test(fg.name) && fg.path?.endsWith('/claude/versions/' + fg.name)) return 'claude';
+}
+
+// /resume can change the conversation without changing the process.
+async function conversation(agent, pid, queue) {
+  if (agent === 'claude') {
+    const home = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+    const session = JSON.parse(await readFile(path.join(home, 'sessions', pid + '.json'), 'utf8'));
+    if (session.pid !== pid || !uuid.test(session.sessionId)) return null;
+    return session.sessionId;
+  }
+  if (agent === 'codex') {
+    const thread = process.env.CODEX_THREAD_ID;
+    if (!uuid.test(thread)) return null;
+    const home = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+    const lock = path.join(home, 'thread-writer-locks', thread + '.lock');
+    // /new can leave both threads open. Typing has no thread address, so it needs a single match.
+    if (!queue) {
+      const open = await run('lsof', ['-nP', '-p', String(pid), '-Fn']);
+      const names = open.split('\n').filter(line => /^n.*\/thread-writer-locks\/[^/]+\.lock$/.test(line));
+      return open.startsWith('p' + pid + '\n') && names.length === 1 && names[0] === 'n' + lock ? thread : null;
+    }
+    const owner = await run('lsof', ['-nP', '-a', '-p', String(pid), '-t', lock]);
+    return owner.trim() === String(pid) ? thread : null;
+  }
+}
+
+async function inspect(block, queue = false) {
+  const { session_id: session, block: pane } = JSON.parse(await rex('block', 'inspect', block, '--json'));
+  if (pane.block_id !== block || !session.startsWith('session:') || !uuid.test(session.slice(8))) return null;
+  const target = ['-s', session, '-b', block];
+  const call = async (method, args = {}) => JSON.parse(await rex('block', 'call', ...target, method, JSON.stringify(args)));
+  const [{ foreground: fg }, { records }] = await Promise.all([call('process'), call('program_status')]);
+  if (!Number.isSafeInteger(fg?.pid) || fg.pid <= 0) return null;
+  const agent = agentName(fg);
+  if (!agent) return null;
+  const roots = records.filter(r => r.id == null);
+  const root = roots[0];
+  const app = root?.effective_app || root?.app;
+  if (records.length) {
+    if (roots.length !== 1 || root.owner?.pid !== fg.pid || root.owner.name !== fg.name) return null;
+    if (app !== agent && !(agent === 'claude' && app === 'claude-code') &&
+        !(agent === 'agy' && app === 'antigravity') && !(agent === 'grok' && app === 'grok-build')) return null;
+  } else if (agent === 'claude' || agent === 'codex') return null;
+  const thread = await conversation(agent, fg.pid, queue);
+  if (thread === null) return null;
+  const identity = JSON.stringify([session, pane.owner, fg.pid, fg.user_id, fg.name, fg.path, fg.cwd, app, thread]);
+  // Only Codex can queue another turn without typing in the terminal.
+  const ready = records.every(r => r.state === 'idle' || r.state === 'done' || (queue && agent === 'codex' && r.state === 'working'));
+  return { agent, identity, ready, thread, call, executable: fg.path };
+}
+
+// Only the foot of the screen matters. Skip the scrollback, which may be many megabytes.
+async function promptMatches({ agent, call }, expected) {
+  const { content, id, total } = await call('format', { trim: true, max_bytes: 8192 });
+  let screen = content;
+  if (id != null) {
+    const tail = await call('blob_read', { id, offset: Math.max(0, total - 8192) });
+    if (!tail.eof || tail.id !== id) return false;
+    screen = tail.data;
+  }
+  const raw = screen.trimEnd().split('\n').slice(-20);
+  const lines = raw.map(l => l.trim());
+  let box;
+  if (agent === 'codex') {
+    // The marker is in column one. Continuation lines (including a pasted ›) are indented.
+    const top = raw.findLastIndex(l => l.startsWith('› '));
+    const status = lines.findLastIndex(l => /^GPT-\S+ \S+ · (Context \d+% (used|left)\b|\/)/.test(l));
+    if (top < 0 || status < top + 2 || lines[status - 1] !== '') return false;
+    const footer = lines.slice(status + 1);
+    if (footer[0] === 'Main [default]') footer.shift();
+    const hints = /^← for agents · \? for shortcuts(?:\s+⚠ \d+ warnings? · f2 to view)?$/;
+    if (!expected) return status === top + 2 && raw[top] === '› Ask Codex to do anything' &&
+      footer.length === 1 && hints.test(footer[0]);
+    if (footer.length && (footer.length !== 1 || !/^⚠ \d+ warnings? · f2 to view$/.test(footer[0]))) return false;
+    box = lines.slice(top, status - 1);
+  } else if (agent === 'grok') {
+    const top = lines.findLastIndex(l => /^╭─{20,}╮$/.test(l));
+    const bottom = lines.at(-2) === '' ? -3 : -2;
+    if (top < 0 || !/^╰─+ Grok .+ ─+╯$/.test(lines.at(bottom)) || lines.at(-1) !== '[stable]') return false;
+    const rows = lines.slice(top + 1, bottom);
+    if (!rows.every(l => l.startsWith('│ ') && l.endsWith('│'))) return false;
+    box = rows.map(l => l.slice(1, -1).trim());
+  } else {
+    const rules = lines.flatMap((l, i) => /^─{20,}$/.test(l) ? [i] : []);
+    if (rules.length < 2 || rules.at(-1) < lines.length - 4) return false;
+    box = lines.slice(rules.at(-2) + 1, rules.at(-1));
+    if (agent === 'agy') {
+      const mode = /^(?:\? for shortcuts\s+)?(auto|plan) · Gemini .+ · \w+$/.exec(lines.at(-1))?.[1];
+      if (!mode || rules.at(-1) !== lines.length - 2) return false;
+      if (!expected) expected = mode === 'auto' ? 'Auto mode: edits & safe commands auto-approved (shift+tab to cycle)'
+        : 'Plan mode: research & plan only (shift+tab to cycle)';
+    }
+  }
+  const marker = agent === 'codex' ? '›' : agent === 'agy' ? '>' : '❯';
+  if (!box[0]?.startsWith(marker)) return false;
+  box[0] = box[0].slice(1).trim();
+  if (!expected) return box.length === 1 && box[0] === '';
+  // A soft wrap can split a word or take the place of a space.
+  for (const line of box) {
+    if (!line || !expected.startsWith(line)) return false;
+    expected = expected.slice(line.length).trimStart();
+  }
+  return !expected;
+}
+
+export async function connectAgent(folder) {
+  const block = process.env.REX_BLOCK;
+  if (!block?.startsWith('block:') || !uuid.test(block.slice(6))) return null;
+  const file = path.resolve(folder, '.hostnote.md');
+  if (!/^[\p{L}\p{M}\p{N} /._@+-]+$/u.test(file)) return null;
+  const prompt = `Read my feedbacks and fix. In "${file}", act on each line with no → reply. Append " → done: what changed" or " → ask: question". Never delete a line.`;
+  const start = await inspect(block, true).catch(() => null);
+  if (!start) return null;
+  const label = labels[start.agent];
+  const fail = message => ({ ok: false, message });
+  let sending = false;
+  return {
+    label,
+    async send() {
+      if (sending) return fail('Already sending to ' + label + '.');
+      sending = true;
+      let attempted = false;
+      try {
+        let current = await inspect(block, true);
+        if (current?.identity !== start.identity) return fail('The original session changed or closed.');
+        if (!current.ready) return fail(`${label} is busy or waiting for you.`);
+        if (start.agent === 'codex') {
+          // Use the running binary, not a project-local wrapper that may select another account.
+          attempted = true;
+          try {
+            await run(start.executable || 'codex', ['queue', '--thread', start.thread, '--message', prompt]);
+            return { ok: true, message: 'Queued in Codex.' };
+          } catch (error) {
+            // The sandbox can prevent the queue server from even starting. Never retry a possible write.
+            const denied = 'Error: failed to start embedded app server: Operation not permitted (os error 1)';
+            const warning = 'WARNING: proceeding, even though we could not create PATH aliases: Operation not permitted (os error 1)';
+            if (error.code !== 1 || error.killed || error.signal || error.stdout !== '' ||
+                ![denied, warning + '\n' + denied].includes(error.stderr?.trimEnd())) throw error;
+          }
+          attempted = false;
+          current = await inspect(block);
+          if (current?.identity !== start.identity || !current.ready) return fail('Check that the original Codex session is idle.');
+        }
+        const { modes } = await current.call('modes');
+        if (!modes.some(m => m.name === 'bracketed_paste' && m.set === true) || !await promptMatches(current, '')) {
+          return fail(`Check that ${label} has an empty prompt.`);
+        }
+        const write = async data => (await current.call('write', { data })).bytes_written === Buffer.byteLength(data);
+        attempted = true;
+        if (!await write('\x1b[200~' + prompt + '\x1b[201~')) throw new Error();
+        await sleep(150);
+        const after = await inspect(block);
+        if (after?.identity !== start.identity || !after.ready || !await promptMatches(after, prompt) || !await write('\r')) throw new Error();
+        return { ok: true, message: 'Sent to ' + label + '.' };
+      } catch {
+        if (attempted) return fail(`Check ${label} before retrying. Hostnote couldn’t confirm delivery.`);
+        return fail(`Could not reach ${label}. Check the original session.`);
+      } finally {
+        sending = false;
+      }
+    },
+  };
+}

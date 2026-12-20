@@ -1,5 +1,5 @@
 // node check.mjs: the proxy, the notes file and the notes layer, against a tiny server it starts.
-// Chrome runs headless; the screenshots land in $TMPDIR/hostnote-check/ to look at.
+// Chrome runs headless. Use --server-only to skip Chrome.
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,15 +10,23 @@ import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { start, formatLine, parseLine, tailnetAddresses } from './hostnote.mjs';
 
-const out = path.join(os.tmpdir(), 'hostnote-check');
-fs.rmSync(out, { recursive: true, force: true });
+// The delivery checks replace process commands. Keep them out of the proxy and browser checks.
+for (const script of ['check-agent.mjs', 'check-handoff.mjs']) execFileSync(process.execPath, [script], { stdio: 'inherit' });
+
+const out = fs.mkdtempSync(path.join(os.tmpdir(), 'hostnote-check-'));
+const serverOnly = process.argv.includes('--server-only');
+const skipped = [];
 const project = path.join(out, 'project');
 fs.mkdirSync(project, { recursive: true });
 // GitHub's machines are slower: longer waits there.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms * (process.env.CI ? 4 : 1)));
-let failed = 0;
+let failed = 0, chromeFailure;
 async function check(name, fn) {
-  try { await fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n     ${e.message.split('\n').join('\n     ')}`); }
+  try { await fn(); console.log(`ok   ${name}`); } catch (e) {
+    if (chromeFailure) throw e;
+    failed++;
+    console.log(`FAIL ${name}\n     ${e.message.split('\n').join('\n     ')}`);
+  }
 }
 
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>t</title><style>
@@ -125,7 +133,7 @@ await check('--tailnet finds the Tailscale addresses, and refuses cleanly withou
   assert.ok(free, 'nothing left listening');
 });
 const real = tailnetAddresses();
-if (!real.v4.length) console.log('skip the tailnet listener checks: no Tailscale address');
+if (!real.v4.length) skipped.push('tailnet listener (no Tailscale address)');
 else {
   const tp = await start({ target: upPort, listenFrom: 40000 + Math.floor(Math.random() * 20000), folder: project, quiet: true, tailnet: true });
   const name = new URL(tp.tailnetUrl).hostname;
@@ -259,8 +267,53 @@ const write = (...l) => fs.writeFileSync(file, [...l, ''].join('\n'));
 const A = '- /p · `h1` "One" — first <!-- id:aa11 -->', B = '- /q · box 1,2 3×4 in `main` — second <!-- id:bb22 -->';
 const forgetAll = async () => { for (const n of await get()) await close(n.id); };
 await forgetAll();
+await check('a new note and an edit keep accents and emoji split across request chunks', async () => {
+  let url = API;
+  for (const method of ['POST', 'PATCH']) {
+    const note = method + ' café 🪴';
+    const bytes = Buffer.from(JSON.stringify({ note }));
+    const a = bytes.indexOf('é') + 1, b = bytes.indexOf('🪴') + 2;
+    async function* chunks() {
+      yield bytes.subarray(0, a);
+      await sleep(20);
+      yield bytes.subarray(a, b);
+      await sleep(20);
+      yield bytes.subarray(b);
+    }
+    const res = await fetch(url, { method, body: chunks(), duplex: 'half' });
+    const n = await res.json();
+    assert.equal(n.note, note);
+    assert.equal(parseLine(lines()[0]).note, note);
+    url = API + '/' + n.id;
+  }
+});
+await forgetAll();
+await check('edits and approvals apply to the exact line seen, never a new reply, restored line or duplicate id', async () => {
+  const url = API + '/aa11';
+  const change = (n, method) => fetch(url, { method, headers: { 'If-Match': n.etag }, body: method === 'PATCH' ? JSON.stringify({ note: 'new' }) : undefined });
+  write(A);
+  const [seen] = await get();
+  const answered = A + ' → done: changed it';
+  write(answered);
+  for (const method of ['PATCH', 'DELETE']) assert.equal((await change(seen, method)).status, 412);
+  assert.deepEqual(lines(), [answered]);
+  write('');
+  const [removed] = await get();
+  write(answered);
+  assert.equal((await change(removed, 'DELETE')).status, 412);
+  const [latest] = await get();
+  write(A, answered);
+  for (const method of ['PATCH', 'DELETE']) assert.equal((await change(latest, method)).status, 409);
+  assert.deepEqual(lines(), [A, answered]);
+  write(answered, B);
+  const saved = await (await change(latest, 'PATCH')).json();
+  assert.equal(saved.note, 'new');
+  assert.equal((await change(saved, 'DELETE')).status, 200);
+  assert.deepEqual(lines(), [B]);
+});
+await forgetAll();
 await check('a reply after the id comment is read, leniently; the note is as before', async () => {
-  for (const [tail, want] of [['', undefined], [' → done: moved it', 'done: moved it'], ['→ ask: which one? ', 'ask: which one?'], [' → fixed → twice', 'fixed → twice'], [' → ', undefined], [' → done: crlf\r', 'done: crlf']]) {
+  for (const [tail, want] of [['', undefined], [' → done: moved it', 'done: moved it'], ['→ ask: which one? ', 'ask: which one?'], [' → fixed → twice', 'fixed → twice'], [' → ', ''], [' → done: crlf\r', 'done: crlf']]) {
     const n = parseLine(A + tail);
     assert.equal(n?.reply, want, tail);
     assert.equal(n.note, 'first');
@@ -335,7 +388,7 @@ fs.rmSync(file, { force: true });
 
 // ---- The notes layer in headless Chrome ----------------------------------------------------
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-if (!fs.existsSync(CHROME)) { console.log('skip the browser checks: no Chrome'); }
+if (serverOnly || !fs.existsSync(CHROME)) skipped.push('browser (' + (serverOnly ? '--server-only' : 'no Chrome') + ')');
 else {
   fs.writeFileSync(file, [
     '<!-- seeded -->', '',
@@ -347,17 +400,27 @@ else {
   ].join('\n'));
   const debugPort = 9300 + Math.floor(Math.random() * 500);
   const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${debugPort}`, `--user-data-dir=${path.join(out, 'chrome')}`,
-    '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--window-size=1000,700', 'about:blank'], { stdio: 'ignore' });
+    '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--window-size=1000,700', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  let stderr = '';
+  chrome.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-2000); });
+  chrome.on('error', (err) => { chromeFailure = err.message; });
+  chrome.on('exit', (code, signal) => { chromeFailure = 'exited with ' + (signal || 'code ' + code); });
   try {
     let version;
-    for (let i = 0; i < 50 && !version; i++) { await sleep(200); version = await fetch(`http://127.0.0.1:${debugPort}/json/version`).then((r) => r.json()).catch(() => null); }
+    for (let i = 0; i < 50 && !version && !chromeFailure; i++) { await sleep(200); version = await fetch(`http://127.0.0.1:${debugPort}/json/version`).then((r) => r.json()).catch(() => null); }
+    if (chromeFailure || !version) throw new Error('DevTools did not start');
     const target = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`, { method: 'PUT' })).json();
     const ws = new WebSocket(target.webSocketDebuggerUrl);
-    await new Promise((r) => (ws.onopen = r));
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(new Error('DevTools connection failed')); });
     let seq = 0;
     const waiting = new Map();
-    ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id) waiting.get(d.id)?.(d); };
+    ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id) { waiting.get(d.id)?.(d); waiting.delete(d.id); } };
+    ws.onclose = () => {
+      chromeFailure ??= 'DevTools disconnected';
+      for (const reply of waiting.values()) reply({ error: { message: chromeFailure } });
+    };
     const send = (method, params = {}) => new Promise((done, fail) => {
+      if (ws.readyState !== WebSocket.OPEN) return fail(new Error('DevTools disconnected'));
       const id = ++seq;
       waiting.set(id, (d) => (d.error ? fail(new Error(method + ': ' + d.error.message)) : done(d.result)));
       ws.send(JSON.stringify({ id, method, params }));
@@ -814,7 +877,7 @@ else {
       fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('\n').filter((l) => !l.includes('id:t1t1')).join('\n'));
       await sleep(900);
       assert.equal(await js('window.__stay'), 1);
-      assert.equal(await pill(), `${open - 3} open · 3 to check`);
+      assert.equal(await pill(), `1 question · 1 done · ${open - 3} open · 1 removed`);
       const colours = [];
       for (const [id, state] of [['e1e1', 'done'], ['b1b1', 'ask'], ['t1t1', 'removed']]) { const [s, c] = await markState(id); assert.equal(s, state); colours.push(c); }
       assert.equal(new Set(colours).size, 3, colours.join(' '));
@@ -884,7 +947,7 @@ else {
       await act('reopen');
       assert.equal(lineOf('b1b1'), before);
       assert.equal((await markState('b1b1'))[0], 'ask');
-      assert.deepEqual(await acts(), ['Reopen', 'Approve']);
+      assert.deepEqual(await acts(), ['Reopen', 'Answer', 'Approve']);
       assert.equal(await layer(`r.querySelector('.card .edit')`), null);
       await js(`window.fetch = window.__fetch`);
       await fromList();
@@ -895,10 +958,18 @@ else {
       await key('Escape', 'Escape');
       await key('Escape', 'Escape');
     });
-    await check('Approve on an answered note removes its line for good', async () => {
+    await check('a card approval has its own Undo, then leaves the file after six seconds', async () => {
+      const before = lineOf('e1e1');
       await openMark('e1e1');
       await act('close');
-      await sleep(600);
+      assert.equal(await markState('e1e1'), null);
+      assert.equal(lineOf('e1e1'), before);
+      assert.equal(await layer("r.querySelector('.list')"), null);
+      await click(...await centre("r.querySelector('.notice button')"));
+      assert.equal((await markState('e1e1'))[0], 'done');
+      await openMark('e1e1');
+      await act('close');
+      await sleep(6200);
       assert.equal(lineOf('e1e1'), undefined);
       assert.equal(await markState('e1e1'), null);
       assert.ok(!(await get()).some((n) => n.id === 'e1e1'));
@@ -996,12 +1067,108 @@ else {
     const DONE = ' → done: yes';
     const mixed = [note('q1', '/', ' → ask: which?'), note('d1', '/', DONE), note('d2', '/other', DONE), note('d3', '/', DONE), note('p1', '/'), note('gone', '/', DONE)];
     const seedMixed = async () => { await seed(...mixed); write(...mixed.slice(0, 5)); await sleep(900); };
+    await check('open notes offer a review link only for the launching agent, otherwise a short copyable request', async () => {
+      await seed(note('a', '/'), note('b', '/', DONE));
+      assert.equal(await (await fetch(base + '/__hostnote/agent')).json(), null);
+      await openList();
+      await js(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: null })`);
+      await hit('.copy');
+      const request = await layer("r.querySelector('.request').innerText");
+      assert.match(request, /^Read my feedbacks and fix.*\.hostnote\.md.*done:.*ask:/);
+      assert.ok(!request.includes('note a'));
+      await js("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => window.__copied = t } })");
+      await hit('.copy');
+      assert.equal(await js('window.__copied'), request);
+      assert.equal(await layer("r.querySelector('.copy').textContent"), 'Copied');
+      await js("delete navigator.clipboard");
+      let sent = false;
+      const agent = { label: 'Codex', send() { sent = true; } };
+      const withAgent = await start({ target: upPort, listenFrom: proxy.port + 1, folder: project, quiet: true, agent });
+      try {
+        const url = `http://127.0.0.1:${withAgent.port}`;
+        await send('Page.navigate', { url });
+        await sleep(900);
+        await openList();
+        const info = await (await fetch(url + '/__hostnote/agent')).json();
+        assert.deepEqual(Object.keys(info).sort(), ['label', 'url']);
+        assert.deepEqual(await layer("(() => { const a = r.querySelector('.handoff a'); return [a.innerText, a.target, a.rel, a.href]; })()"),
+          ['Send to Codex', '_blank', 'noopener noreferrer', info.url]);
+        assert.equal(await layer("r.querySelector('.handoff .count').innerText"), '1 open');
+        await shot('send.png');
+        const confirmation = await (await fetch(info.url)).text();
+        assert.ok(confirmation.includes('note a') && !confirmation.includes('note b'));
+        assert.equal(sent, false);
+      } finally {
+        await send('Page.navigate', { url: base + '/' });
+        withAgent.close();
+        await sleep(900);
+      }
+    });
+    await check('Approve all skips unfamiliar and incomplete replies. They can still be approved one by one', async () => {
+      await seed(note('a', '/', ' → blocked: no access'), note('b', '/', ' → I could not do it'),
+        note('c', '/', ' → done: '), note('d', '/', ' → '), note('e', '/other', DONE));
+      assert.equal(await pill(), '1 done · 4 to check');
+      assert.equal((await markState('a'))[0], 'check');
+      await openList();
+      assert.equal((await rows()).filter((r) => r[3].startsWith('Check reply')).length, 4);
+      await hit('.all');
+      assert.deepEqual(await listed(), ['a', 'b', 'c', 'd']);
+      await approve('a');
+      await key('Escape', 'Escape');
+      await sleep(400);
+      assert.deepEqual(ids(), ['b', 'c', 'd']);
+    });
+    await check('Answer keeps the question in sight, Cancel changes nothing, Save makes one open line', async () => {
+      const question = note('q', '/', ' → ask: Use Plans?');
+      await seed(question);
+      await openMark('q');
+      await act('answer');
+      await send('Input.insertText', { text: 'Skip it' });
+      assert.equal(await layer("r.querySelector('.card .reply').innerText"), 'Question: Use Plans?');
+      await act('cancel');
+      assert.deepEqual(lines(), [question]);
+      await act('answer');
+      await send('Input.insertText', { text: 'Yes, use Plans.' });
+      await js("window.__fetch = window.fetch; window.fetch = (u, o) => o?.method === 'PATCH' ? Promise.reject() : window.__fetch(u, o)");
+      await act('save');
+      assert.equal(await layer("r.querySelector('.edit').value"), 'Yes, use Plans.');
+      assert.deepEqual(lines(), [question]);
+      await js('window.fetch = window.__fetch');
+      await act('save');
+      assert.deepEqual(lines(), [note('q', '/').replace('note q', 'note q · Question: Use Plans? · Answer: Yes, use Plans.')]);
+      assert.equal(await pill(), '1 open');
+    });
+    await check('text selected twice in one heading stays on its occurrence and keeps its quote through an edit', async () => {
+      await seed();
+      const left = await js(`(() => {
+        const h = document.querySelector('h1');
+        h.textContent = 'Trial and Trial';
+        const s = getSelection();
+        s.setBaseAndExtent(h.firstChild, 10, h.firstChild, 15);
+        return s.getRangeAt(0).getBoundingClientRect().left;
+      })()`);
+      await key('KeyC', 'c');
+      await type('Rename the second one');
+      assert.ok(Math.abs((await boxed('.line')).left - left) < 1);
+      await js("document.querySelector('h1').textContent = 'Trial and Plans'");
+      await sleep(400);
+      assert.equal(await layer("r.querySelector('.line')"), null);
+      await key('KeyN', 'n');
+      assert.equal(await layer("r.querySelector('.card .quote').textContent"), 'Text changed · “Trial”');
+      await shot('changed.png');
+      await js("document.querySelector('h1').insertAdjacentHTML('afterend', '<h1>Another</h1>')");
+      await sleep(300);
+      assert.equal(await markState(ids()[0]), null);
+      await openList();
+      assert.match((await rows())[0][3], /not placed/);
+      await js("document.querySelectorAll('h1')[1].remove(); document.querySelector('h1').textContent = 'Fernway, a Markdown editor — café'");
+    });
     await check('each answered row of the list has a check, open ones none; the header counts the done', async () => {
       await seedMixed();
       await openList();
       assert.deepEqual(await listed(), ['q1', 'gone', 'd1', 'd2', 'd3', 'p1']);
       assert.deepEqual(await layer(`[...r.querySelectorAll('.list .row')].map((x) => x.querySelector('.check')?.title || '')`), ['Approve', 'Close', 'Approve', 'Approve', 'Approve', '']);
-      assert.deepEqual(await head(), ['3 done', true]);
+      assert.deepEqual(await head(), ['3 done · all pages', true]);
       const b = await boxed('.list .check');
       assert.ok(b.width >= 28 && b.height >= 28);
       await inBoth('list-approve');
@@ -1012,9 +1179,9 @@ else {
       assert.equal(await layer(`r.querySelector('.card')`), null, 'the note is not opened');
       assert.deepEqual(await listed(), ['q1', 'gone', 'd2', 'd3', 'p1']);
       assert.equal(await bar(), '1 approved');
-      assert.deepEqual(await head(), ['2 done', true]);
+      assert.deepEqual(await head(), ['2 done · all pages', true]);
       assert.equal(await markState('d1'), null);
-      assert.equal(await pill(), '1 open · 4 to check');
+      assert.equal(await pill(), '1 question · 2 done · 1 open · 1 removed');
       fs.appendFileSync(file, 'a stray line\n'); // an event
       await sleep(900);
       assert.deepEqual(await listed(), ['q1', 'gone', 'd2', 'd3', 'p1']);
@@ -1034,7 +1201,7 @@ else {
       await hit('.all');
       assert.deepEqual(await listed(), ['q1', 'gone', 'p1']);
       assert.equal(await bar(), '3 approved');
-      assert.deepEqual(await head(), ['0 done', false]);
+      assert.deepEqual(await head(), ['0 done · all pages', false]);
       await sleep(1000);
       assert.deepEqual(lines(), before);
       await hit('.undo button');
@@ -1145,6 +1312,95 @@ else {
       assert.equal(await js('window.__most'), 1);
       assert.deepEqual(ids(), ['p1']);
     });
+    await check('new and edited drafts survive double Return, blur, a network failure and an HTTP error until retried', async () => {
+      await seed(note('p1', '/'));
+      for (const method of ['POST', 'PATCH']) {
+        const fresh = method === 'POST';
+        if (fresh) {
+          await key('KeyC', 'c');
+          await click(400, 400);
+        } else await openMark('p1');
+        const sel = fresh ? '.field textarea' : '.card .edit';
+        const draft = fresh ? 'save me' : 'note p1 save me';
+        await send('Input.insertText', { text: fresh ? draft : ' save me' });
+        await js(`window.__fetch = fetch; window.__attempts = 0;
+          window.fetch = (u, o) => o?.method !== '${method}' ? __fetch(u, o) :
+            ++__attempts === 1 ? new Promise((_, reject) => { window.__fail = () => reject(Error('offline')); })
+              : Promise.resolve(new Response('', { status: 503 }))`);
+        try {
+          await key('Enter', 'Enter');
+          await key('Enter', 'Enter');
+          assert.equal(await layer(`r.querySelector('${sel}').readOnly`), true);
+          await layer(`r.querySelector('${sel}').blur()`);
+          await layer(`r.querySelector('.pill').click()`);
+          await layer(`r.querySelector('.mark').click()`);
+          await js('__fail()');
+          for (const count of [1, 2]) {
+            if (count === 2) await key('Enter', 'Enter');
+            await sleep(100);
+            assert.equal(await js('__attempts'), count);
+            assert.match(await layer(`r.querySelector('.error')?.textContent`), /Not saved/);
+            assert.deepEqual(await layer(`[r.activeElement.value, r.activeElement.readOnly]`), [draft, false]);
+          }
+          await shot('retry-' + method + '.png');
+        } finally { await js('window.fetch = __fetch'); }
+        await type(' again');
+        assert.equal(await layer(`r.querySelector('${sel}')`), null);
+        assert.equal(lines().filter((l) => parseLine(l).note === draft + ' again').length, 1);
+        assert.equal(lines().length, 2);
+      }
+    });
+    await check('the same stream reconnects after sleep and refreshes missed replies; stale cards and rows cannot overwrite them', async () => {
+      await seed(note('d1', '/', DONE));
+      // Simulate Back, then a reconnect without any message event.
+      const restore = `dispatchEvent(new PageTransitionEvent('pagehide')); dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))`;
+      await js(`window.__source = EventSource; window.EventSource = class { constructor() { window.__stream = this; } close() {} }; ${restore}`);
+      try {
+        await sleep(300);
+        const changed = note('d1', '/', ' → ask: sure?');
+        write(changed);
+        await sleep(400);
+        assert.equal((await markState('d1'))[0], 'done');
+        await js('__stream.onopen()');
+        await sleep(250);
+        assert.equal((await markState('d1'))[0], 'ask');
+        await openMark('d1');
+        await act('answer');
+        await send('Input.insertText', { text: 'Yes' });
+        const nextQuestion = note('d1', '/', ' → ask: Both pages?');
+        write(nextQuestion);
+        await js('__stream.onmessage()');
+        await act('save');
+        assert.deepEqual(lines(), [nextQuestion]);
+        assert.equal(await layer("r.querySelector('.edit').value"), 'Yes');
+        assert.match(await layer("r.querySelector('.reply').textContent"), /sure\?/);
+        assert.match(await layer("r.querySelector('.error').textContent"), /Not saved.*changed/);
+        await act('cancel');
+        assert.match(await layer("r.querySelector('.reply').textContent"), /Both pages\?/);
+        await openMark('d1');
+        await send('Input.insertText', { text: ' draft' });
+        const latest = note('d1', '/', ' → done: newer reply');
+        write(latest);
+        await js('__stream.onmessage()');
+        await key('Enter', 'Enter');
+        await sleep(200);
+        assert.equal(await layer(`r.querySelector('.edit').value`), 'note d1 draft');
+        assert.match(await layer(`r.querySelector('.error').textContent`), /Not saved.*changed/);
+        await act('reopen');
+        assert.deepEqual(lines(), [latest]);
+        await act('close');
+        assert.deepEqual(lines(), [latest]);
+        assert.match(await layer(`r.querySelector('.warning').textContent`), /changed/);
+        assert.match(await layer(`r.querySelector('.reply').textContent`), /newer reply/);
+        await openList();
+        await approve('d1');
+        write(changed);
+        await key('Escape', 'Escape');
+        await sleep(400);
+        assert.deepEqual(lines(), [changed]);
+        assert.equal((await markState('d1'))[0], 'ask');
+      } finally { await js(`window.EventSource = __source; ${restore}`); }
+    });
     await key('Escape', 'Escape');
     await forgetAll();
     fs.writeFileSync(file, kept);
@@ -1177,6 +1433,53 @@ else {
       await js(`history.pushState(null, '', '/other')`);
       await sleep(400);
       assert.equal(await layer(`[...r.querySelectorAll('.mark')].filter(m => m.style.display !== 'none').length`), 1);
+    });
+    await check('taps start the first note, Layout and Add. Save can retry, Cancel leaves nothing behind', async () => {
+      await seed();
+      const size = (height) => send('Emulation.setDeviceMetricsOverride', { width: 390, height, deviceScaleFactor: 2, mobile: false });
+      await size(844);
+      await send('Emulation.setTouchEmulationEnabled', { enabled: true });
+      const tap = async (x, y) => {
+        await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await sleep(250);
+      };
+      const hit = async (selector) => tap(...await centre(`r.querySelector('${selector}')`));
+      try {
+        await sleep(400);
+        assert.ok((await boxed('.new')).height >= 44);
+        await shot('first-note.png');
+        for (const mode of ['note', 'layout', 'add']) {
+          await hit('.new');
+          if (mode === 'note') await shot('touch-modes.png');
+          await hit('.modes .pick-' + mode);
+          await tap(80, 650);
+          await send('Input.insertText', { text: 'tap ' + mode });
+          assert.equal(await layer("r.querySelector('.field textarea').value"), 'tap ' + mode);
+          if (mode === 'note') {
+            await size(290);
+            await sleep(250);
+            assert.ok((await boxed('.field .save')).bottom <= 290);
+            await shot('touch-field.png');
+            await js("window.__fetch = window.fetch; window.fetch = (u, o) => o?.method === 'POST' ? Promise.reject() : window.__fetch(u, o)");
+            await hit('.field .save');
+            assert.equal(await layer("r.querySelector('.field textarea').value"), 'tap note');
+            await js('window.fetch = window.__fetch');
+            await size(844);
+            await sleep(250);
+          }
+          await hit('.field .save');
+        }
+        assert.deepEqual(lines().map((l) => parseLine(l).flag || 'note'), ['note', 'layout', 'add']);
+        await hit('.new');
+        await hit('.modes .pick-note');
+        await tap(80, 630);
+        await hit('.field .cancel');
+        assert.equal(lines().length, 3);
+      } finally {
+        await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+        await send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 700, deviceScaleFactor: 2, mobile: false });
+      }
     });
     await check('the layer works against a 0.2.0 server: W and A save plain notes, replies and unknown endpoints break nothing', async () => {
       let kept = [];
@@ -1214,16 +1517,22 @@ else {
       assert.equal(await pill(), '1 open');
       await openList();
       assert.equal((await rows()).length, 1);
+      assert.equal(await layer("r.querySelector('.copy').textContent"), 'Copy request');
       old.closeAllConnections();
       old.close();
     });
     ws.close();
+  } catch (e) {
+    failed++;
+    console.error(`FAIL Chrome: ${chromeFailure || e.message}\n${stderr.trim()}`);
   } finally {
     chrome.kill();
+    if (fs.readdirSync(out).some((name) => name.endsWith('.png'))) console.log(`Screenshots in ${out}`);
   }
 }
 
 proxy.close();
 upstream.close();
-console.log(failed ? `\n${failed} failed` : `\nall passed; screenshots in ${out}`);
+console.log(failed ? `\n${failed} failed` : skipped.length ? '\nAll executed checks passed' : '\nAll checks passed');
+for (const name of skipped) console.log('Skipped ' + name);
 process.exit(failed ? 1 : 0);

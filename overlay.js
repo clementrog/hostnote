@@ -19,8 +19,11 @@
     .on-dark[data-state=ask], .on-dark [data-state=ask] { --mark: rgba(96,165,250,.65); --lit: rgba(96,165,250,.95); --fill: rgba(96,165,250,.08); }
     .on-dark[data-state=removed], .on-dark [data-state=removed] { --mark: rgba(170,170,178,.55); --lit: rgba(180,180,188,.95); --fill: rgba(170,170,178,.08); }
     * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    button { all: unset; box-sizing: border-box; cursor: pointer; -webkit-tap-highlight-color: transparent; }
     .ui { font: 13px/1.35 system-ui, -apple-system, sans-serif; }
     .mark { position: fixed; z-index: 1; width: 19px; height: 20px; padding: 3px; pointer-events: auto; cursor: pointer; }
+    .picking .mark { pointer-events: none; }
     .mark svg { display: block; }
     .mark path { fill: var(--mark); }
     .mark rect { fill: var(--lines); }
@@ -41,18 +44,26 @@
     .card .text { cursor: text; }
     .card .text, textarea { min-height: 72px; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; }
     .card[data-state=removed] .text { cursor: default; }
-    .card .reply { flex: none; max-height: 40vh; margin-top: 6px; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text2); }
+    .card .quote, .card .reply { flex: none; max-height: min(30vh, var(--context)); margin-top: 6px; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text2); }
+    .card .quote { margin: 0 0 6px; font-size: 13px; line-height: 18px; }
+    .card.answering .reply { margin: 0 0 10px; }
     .card .reply b { color: var(--text); font-weight: 600; }
     .dot { display: inline-block; flex: none; width: 8px; height: 8px; margin-right: 6px; border-radius: 4px; background: var(--lit); }
-    .card .acts { display: flex; flex: none; justify-content: flex-end; gap: 4px; margin: 3px -5px 0 0; }
-    .card .acts button { all: unset; display: flex; align-items: center; gap: 5px; padding: 4px; border-radius: 4px; font-size: 12px; line-height: 14px; color: var(--text2); cursor: pointer; }
-    .card .acts button:hover { color: var(--text); background: var(--sep); }
+    .card .acts, .controls { display: flex; flex: none; justify-content: flex-end; gap: 4px; margin: 3px -5px 0 0; }
+    .card .acts button, .controls button, .hint button { display: flex; align-items: center; gap: 5px; padding: 4px; border-radius: 4px; font-size: 12px; line-height: 14px; color: var(--text2); cursor: pointer; }
+    .card .acts button:hover, .controls button:hover, .hint button:hover, .modes button:hover { color: var(--text); background: var(--sep); }
+    .controls { align-items: center; }
+    .controls .save, .card .answer { font-weight: 600; color: var(--text); }
+    .controls .error { margin-right: auto; font-size: 12px; line-height: 16px; }
+    .controls button { padding: 6px 10px; }
+    .controls .save { background: var(--sep); }
     button:focus-visible { outline: 2px solid var(--lit) !important; }
     .card .acts svg { display: block; }
     .field { position: fixed; z-index: 2; display: flex; flex-direction: column; width: 480px; max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); padding: 12px 16px; font-size: 16px; line-height: 24px; background: var(--bg); color: var(--text); border: 1px solid var(--sep);
       border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); pointer-events: auto; }
     textarea { display: block; width: 100%; margin: 0; padding: 0; border: 0; outline: 0; resize: none; background: none; font: inherit; color: var(--text); }
     textarea::placeholder { color: var(--text2); }
+    .hint.warning { z-index: 4; max-width: calc(100vw - 16px); color: var(--text); white-space: normal; }
     .add { position: fixed; z-index: 2; display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: var(--bg); color: var(--text);
       border: 1px solid var(--sep); border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08);
       white-space: nowrap; pointer-events: auto; cursor: pointer; user-select: none; -webkit-user-select: none; }
@@ -62,15 +73,21 @@
     .add span { color: var(--text2); font-size: 11px; }
     .hint { position: fixed; z-index: 2; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 4px 10px; background: var(--bg); color: var(--text2);
       border: 1px solid var(--sep); border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); white-space: nowrap; pointer-events: none; }
+    .hint button { display: inline-flex; margin-left: 8px; pointer-events: auto; }
     .hint b { color: var(--text); font-weight: 600; }
-    .pill { all: unset; position: fixed; right: 12px; bottom: 12px; padding: 3px 9px; border-radius: 10px; background: var(--mark);
-      color: rgba(0,0,0,.75); font-size: 12px; pointer-events: auto; cursor: pointer; }
-    .pill:hover { background: var(--lit); }
-    .list { position: fixed; z-index: 3; right: 12px; bottom: 42px; display: flex; flex-direction: column; width: 400px; max-width: calc(100vw - 24px); max-height: min(560px, calc(100vh - 54px));
+    .tools { position: fixed; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); max-width: calc(100vw - 24px); display: flex; align-items: center; gap: 5px; }
+    .tools button { padding: 4px 10px; border-radius: 14px; background: var(--bg); color: var(--text); font-size: 12px; pointer-events: auto; text-align: center; }
+    .tools .new { flex: none; font-weight: 600; }
+    .tools .pill { background: #f7c566; color: #372509; }
+    .tools button:hover { box-shadow: inset 0 0 0 1px currentColor; }
+    .panel { position: fixed; z-index: 3; right: 12px; bottom: var(--above-tools, 44px); display: flex; flex-direction: column; width: 400px; max-width: calc(100vw - 24px); max-height: min(560px, calc(100vh - var(--above-tools, 44px) - 12px));
       overflow: hidden; background: var(--bg); color: var(--text); border: 1px solid var(--sep); border-radius: 8px;
       box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); pointer-events: auto; }
-    .list [hidden] { display: none !important; }
-    .list button { all: unset; box-sizing: border-box; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+    .modes { flex-direction: row; width: auto; padding: 4px; }
+    .modes button { display: flex; align-items: center; gap: 7px; padding: 8px 12px; border-radius: 5px; }
+    .modes path { fill: var(--lit); }
+    .modes rect { fill: var(--lines); }
+    .notice { width: 220px; }
     .list .rows { flex: 1; min-height: 0; padding: 5px; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; }
     .list .row { display: flex; align-items: flex-start; border-radius: 5px; }
     .list .open { display: flex; flex: 1; align-items: baseline; min-width: 0; padding: 7px 8px; border-radius: 5px; }
@@ -82,18 +99,36 @@
     .list .check { position: relative; display: grid; flex: none; place-items: center; width: 28px; height: 28px; margin: 18px 8px 0 4px; border-radius: 50%;
       box-shadow: inset 0 0 0 1px var(--ring); color: var(--text2); transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease, scale 120ms ease; }
     .list .row:not(:has(.reply)) .check { margin-top: 9px; }
-    .list .bar { display: flex; flex: none; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 13px; color: var(--text2); font-variant-numeric: tabular-nums; }
+    .panel .bar { display: flex; flex: none; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 13px; color: var(--text2); font-variant-numeric: tabular-nums; }
     .list .head { border-bottom: 1px solid var(--sep); }
+    .list .handoff { flex: none; border-top: 1px solid var(--sep); }
+    .list .handoff a { display: flex; padding: 7px 12px; border-radius: 20px; font-weight: 600; background: #f7c566; color: #372509; text-decoration: none; align-items: center; }
+    .list .handoff a:hover, .list .handoff button:hover { box-shadow: inset 0 0 0 1px currentColor; }
+    .list .request { padding: 0 13px 10px; white-space: normal; user-select: all; -webkit-user-select: all; }
     .list .undo { border-top: 1px solid var(--sep); }
     .list .rows[hidden] + .undo { border-top: 0; }
-    .list .bar button { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px 0 9px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--ring); color: var(--text); transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease, scale 120ms ease; }
+    .panel .bar button { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px 0 9px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--ring); color: var(--text); transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease, scale 120ms ease; }
     .list .check:active, .list .bar button:active { scale: .97; }
     .list .check:focus-visible, .list .check:active, .list .all:focus-visible, .list .all:active { background: var(--ok); color: #fff; box-shadow: none; }
     @media (hover: hover) {
-      .list .row:hover, .list .undo button:hover { background: var(--sep); }
+      .list .row:hover, .panel .undo button:hover { background: var(--sep); }
       .list .check:hover, .list .all:hover { background: var(--ok); color: #fff; box-shadow: none; }
     }
-    @media (pointer: coarse) { .list .check::after { content: ''; position: absolute; inset: -8px; } }
+    @media (pointer: coarse) {
+      .tools button, .modes button, .add, .card .acts button, .controls button, .hint button, .panel .bar button { min-width: 44px; min-height: 44px; font-size: 14px; justify-content: center; }
+      .tools .pill { font-size: 13px; }
+      .tools .new { font-size: 16px; border-radius: 22px; }
+      .add span { display: none; }
+      .mark::after { content: ''; position: absolute; inset: -12px; }
+      .list .check { width: 44px; height: 44px; margin: 8px 4px 0; }
+      .list .open { min-height: 44px; font-size: 15px; }
+      .panel .bar { min-height: 54px; }
+      .list .handoff a { min-height: 44px; font-size: 14px; }
+      .card .text, textarea { min-height: 32px; }
+      .card .acts { justify-content: space-between; }
+      .card .acts svg { display: none; }
+      .card .acts .del svg { display: block; width: 18px; height: 18px; }
+    }
   `;
   // The mark: a bubble with lines (a note), a frame (layout) or a plus (add).
   const GLYPHS = {
@@ -184,8 +219,8 @@
 
   // The quoted text inside an element, matched without whitespace (a selection and the DOM's
   // text do not agree on line breaks between blocks).
-  function findText(el, quote) {
-    const needle = quote.replace(/\s+/g, '');
+  function findText(el, note) {
+    const needle = note.text.replace(/\s+/g, '');
     if (!needle) return null;
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
       acceptNode: (n) => /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(n.parentNode.nodeName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
@@ -197,8 +232,10 @@
       for (let i = 0; i < t.length; i++) if (!/\s/.test(t[i])) { flat += t[i]; nodes.push(n); offsets.push(i); }
       if (flat.length > 300000) break;
     }
-    const at = flat.indexOf(needle);
-    if (at < 0) return null;
+    const at = note.offset ?? flat.indexOf(needle);
+    if (at < 0 || !flat.startsWith(needle, at)) return null;
+    // Never move a repeated selection onto another copy when one is edited away.
+    if (note.offset != null ? flat.length !== note.length : flat.indexOf(needle, at + 1) !== -1) return null;
     const end = at + needle.length - 1;
     const range = document.createRange();
     range.setStart(nodes[at], offsets[at]);
@@ -281,30 +318,41 @@
     if (!anchors.has(n.id)) anchors.set(n.id, find(n));
     const found = anchors.get(n.id);
     if (!found) return null;
-    if (n.kind === 'text') {
+    if (found instanceof Range) {
       const lines = lineRects(found);
       if (!lines.length) return null;
       return { el: found.startContainer.parentElement, rect: found.getBoundingClientRect(), lines, line: lines[lines.length - 1] };
     }
-    const rect = found.getBoundingClientRect();
+    let rect = found.getBoundingClientRect();
+    if (n.kind === 'text') {
+      const contents = document.createRange();
+      contents.selectNodeContents(found);
+      const copy = contents.getBoundingClientRect();
+      if (copy.width && copy.height) rect = copy;
+    }
     if (!rect.width && !rect.height) return null;
-    return { el: found, rect: onEdge(n) ? insertRect(found, n.place) : rect };
+    const changed = n.kind === 'text' || excerpt(found) !== n.text;
+    return { el: found, rect: onEdge(n) ? insertRect(found, n.place) : rect, changed };
   }
 
   function find(n) {
-    const el = query(n.selector);
-    if (!el) return null;
-    if (n.kind === 'text') return findText(el, n.text);
+    let matches;
+    try { matches = document.querySelectorAll(n.selector); } catch { return null; }
+    if (matches.length !== 1) return null;
+    const el = matches[0];
+    // An id or unique structural path can still locate edited copy. A sibling index cannot.
+    const stable = !n.selector.includes(':') && el !== document.body && el !== document.documentElement;
+    if (n.kind === 'text') return findText(el, n) || (stable ? el : null);
     // The selector may now name a sibling: the element must still start with the saved text,
     // or be the only one of its tag that does.
-    if (excerpt(el) === n.text) return el;
+    if (stable || excerpt(el) === n.text) return el;
     const same = [...document.getElementsByTagName(el.localName)].filter((e) => excerpt(e) === n.text);
     return same.length === 1 ? same[0] : null;
   }
 
   function markSpot(n, at) {
     let x, y;
-    if (n.kind === 'text') { x = at.line.right - 4; y = at.line.top - 9; }
+    if (at.line) { x = at.line.right - 4; y = at.line.top - 9; }
     else { x = at.rect.right - 10; y = at.rect.top - 10; }
     return { x: Math.min(Math.max(x, 2), innerWidth - 21), y: Math.min(Math.max(y, 2), innerHeight - 22) };
   }
@@ -317,17 +365,22 @@
   // ---- State ------------------------------------------------------------------------------
 
   let loaded = []; // the notes as the server has them
-  let notes = []; // those shown: not the ones approved in the list, gone from view before they leave the file
-  // Approved in the list: id → { as (the note then), state, over (its time to undo), sent (its DELETE) }.
+  let notes = []; // approved notes leave the view before they leave the file
+  // Approved: id → { note (as displayed), state, over (its time to undo), sent (its DELETE) }.
   const held = new Map();
   const waiting = () => [...held.values()].filter((h) => !h.over); // can be undone
-  // The agent's reply answers a note; one that starts with "ask:" is a question.
-  const stateOf = (n) => (n.removed ? 'removed' : !n.reply ? 'open' : /^ask\s*:/i.test(n.reply) ? 'ask' : 'done');
-  const replyOf = (n) => (n.reply || '').replace(/^(ask|done)\s*:\s*/i, '');
-  const labelOf = (n) => ({ open: 'Open', ask: 'Question', done: 'Done', removed: n.reply ? 'Removed' : 'Removed without a reply' })[stateOf(n)];
+  function stateOf(n) {
+    if (n.removed) return 'removed';
+    if (n.reply == null) return 'open';
+    if (/^ask\s*:/i.test(n.reply)) return 'ask';
+    return /^done:\s*\S/i.test(n.reply) ? 'done' : 'check';
+  }
+  const replyOf = (n) => stateOf(n) === 'check' ? n.reply : (n.reply || '').replace(/^(ask|done)\s*:\s*/i, '');
+  const labelOf = (n) => ({ open: 'Open', ask: 'Question', check: 'Check reply', done: 'Done', removed: n.reply ? 'Removed' : 'Removed without a reply' })[stateOf(n)];
   const drawn = new Map(); // id → { mark, outline, box, at }
   let card = null; // { id, el, pinned, shown (the note as drawn), reveal (scroll to it once placed), edit (the textarea while its text is edited) }
   let field = null; // { el, input, pending, anchor, spot, above }
+  const saving = () => card?.saving || field?.saving;
   let pick = null; // 'note', 'layout' or 'add' while picking a place
   let gesture = null; // { x, y, dragging }
   let pressing = false; // the mouse is down on the page: a selection may be under way
@@ -335,7 +388,7 @@
   let selectedOn = null; // the path the selection was made on
   let swallow = false;
   let hoverOutline = null, dragBox = null, hint = null;
-  let pill = null, unplaced = [];
+  let pill = null, unplaced = [], modes = null, notice = null;
   let list = null; // every note, open above the pill: { el, head, body, undo, rows (by note id), shown, top (the scroll at the last approval) }
   let current = null; // the note Next/Previous went to last
   let page = location.pathname;
@@ -352,7 +405,9 @@
 
   async function fetchNotes() {
     try {
-      loaded = await (await fetch(API + '/notes', { cache: 'no-store' })).json();
+      const res = await fetch(API + '/notes', { cache: 'no-store' });
+      if (!res.ok) return;
+      loaded = await res.json();
     } catch { return; }
     anchors.clear();
     show();
@@ -366,27 +421,74 @@
   function show() {
     // Approved, then changed in the file or gone from it: no longer what was approved.
     for (const [id, h] of held) {
-      if (!h.sent && JSON.stringify(loaded.find((n) => n.id === id)) !== h.as) held.delete(id);
+      if (!h.sent && JSON.stringify(loaded.find((n) => n.id === id)) !== JSON.stringify(h.note)) {
+        held.delete(id);
+        warn('A note changed. Check it again before approving.');
+      }
     }
     notes = loaded.filter((n) => !held.has(n.id));
     // An open card follows the file: gone when its line is, its new text when edited.
     const shown = card && notes.find((n) => n.id === card.id);
-    if (card && !shown) hideCard();
+    if (card && !shown && !card.edit) hideCard();
     else if (shown) fillCard();
     schedule();
   }
 
-  // A note's new text, which takes its reply away. Its response, or null when nothing answered.
-  async function save(id, note) {
+  let message, messageTimer;
+  function warn(text) {
+    clearTimeout(messageTimer);
+    message ??= div('hint warning');
+    tone(message, pageDark());
+    message.setAttribute('role', 'alert');
+    message.textContent = text;
+    messageTimer = setTimeout(() => { message.remove(); message = null; }, 6000);
+  }
+
+  // Older servers have no etag. For newer ones, use the version on the card or row, even
+  // when a change has already reached the page behind an open editor.
+  const match = (n) => n?.etag ? { 'If-Match': n.etag } : {};
+  const conflict = (status, editing) => status === 409 ? 'Two notes share an ID. Check the notes file.'
+    : status === 412 || status === 404 ? 'This note changed. ' + (editing ? 'Copy your draft, then choose Cancel to see the new version.' : 'Review it again.') : '';
+
+  async function remove(n, keepalive = false) {
+    let res;
+    try { res = await fetch(`${API}/notes/${n.id}`, { method: 'DELETE', headers: match(n), keepalive }); } catch {}
+    if (!res?.ok) warn(conflict(res?.status) || 'Could not remove the note. Try again.');
+    return res?.ok;
+  }
+
+  async function save(owner, body, n) {
+    if (owner.saving) return false;
+    owner.saving = true;
+    const input = owner.input || owner.edit;
+    if (input) input.readOnly = true;
+    let error = owner.el.querySelector('.error');
+    if (error) error.textContent = '';
+    let res, saved;
     try {
-      const res = await fetch(`${API}/notes/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ note }) });
-      if (res.ok) {
-        const saved = await res.json();
-        loaded = loaded.map((x) => (x.id === id ? saved : x));
-        show();
-      }
-      return res;
-    } catch { return null; }
+      res = await fetch(API + '/notes' + (n ? '/' + n.id : ''), { method: n ? 'PATCH' : 'POST',
+        headers: { 'content-type': 'application/json', ...match(n) }, body: JSON.stringify(body) });
+      if (res.ok) saved = await res.json();
+    } catch {}
+    owner.saving = false;
+    if (input) input.readOnly = false;
+    if (saved?.id) {
+      const i = loaded.findIndex((x) => x.id === saved.id);
+      if (i < 0) loaded.push(saved);
+      else loaded[i] = saved;
+      anchors.clear();
+      show();
+      return true;
+    }
+    const changed = n && conflict(res?.status, input);
+    if (changed) load();
+    if (input?.isConnected) {
+      error ??= saveButtons(owner.el, owner.submit, owner.endEdit).querySelector('.error');
+      error.textContent = 'Not saved. ' + (changed || 'Try again.');
+      input.focus({ preventScroll: true });
+      schedule();
+    } else if (owner.el.isConnected) warn(changed || 'Not saved. Try again.');
+    return false;
   }
 
   // ---- Drawing ----------------------------------------------------------------------------
@@ -425,7 +527,7 @@
       // What the note is on stays shown with its card closed: a faint outline, an underline.
       if (d.outline) { d.outline.style.display = ''; placeRect(d.outline, at.rect); d.outline.classList.toggle('faint', !lit); tone(d.outline, d.dark, state); }
       if (d.lines) {
-        drawLines(d.lines, at.lines, lit, d.dark, state);
+        drawLines(d.lines, at.lines || [], lit, d.dark, state);
       }
     }
     drawPill();
@@ -447,7 +549,7 @@
       scrollToNote(drawn.get(card.id));
       schedule();
     }
-    if (card) placeCard();
+    if (card) { fillCard(); placeCard(); }
     if (hint) tone(hint, pageDark());
     drawAdd();
   }
@@ -472,72 +574,159 @@
     if (n.kind === 'element') d.outline = div(onEdge(n) ? 'insert' : 'outline');
     if (n.kind === 'box') d.box = div('box');
     if (n.kind === 'text') d.lines = [];
-    d.mark.addEventListener('mouseenter', () => { d.hover = true; cancelHide(); if (!card?.pinned) showCard(n.id, false); schedule(); });
+    d.mark.addEventListener('mouseenter', () => { if (field || pick) return; d.hover = true; cancelHide(); if (!card?.pinned) showCard(n.id, false); schedule(); });
     d.mark.addEventListener('mouseleave', () => { d.hover = false; laterHide(); schedule(); });
     d.mark.addEventListener('mousedown', (e) => e.preventDefault()); // the field keeps its focus, and what is typed in it
-    d.mark.addEventListener('click', (e) => { e.stopPropagation(); showCard(n.id, true); editCard(); });
+    d.mark.addEventListener('click', (e) => { e.stopPropagation(); showCard(n.id, true); if (e.pointerType !== 'touch') editCard(); });
     return d;
   }
 
   function place(el, x, y) { el.style.left = x + 'px'; el.style.top = y + 'px'; }
   function placeRect(el, r) { place(el, r.left, r.top); el.style.width = r.width + 'px'; el.style.height = r.height + 'px'; }
 
-  // How many notes are open, and how many wait for a look, over every page.
+  function button(cls, html, parent, does) {
+    const b = document.createElement('button');
+    b.className = cls;
+    b.innerHTML = html;
+    b.addEventListener('click', (e) => { e.stopPropagation(); does(); });
+    parent.appendChild(b);
+    return b;
+  }
+
+  const tools = div('tools');
+  const create = button('new', '+ Note', tools, () => {
+    if (modes) return closeModes();
+    hideCard();
+    closeList();
+    modes = div('modes panel');
+    for (const [mode, [label]] of Object.entries(HINTS)) {
+      button('pick-' + mode, markSvg(mode) + label, modes, () => setPick(mode));
+    }
+    create.setAttribute('aria-expanded', 'true');
+    schedule();
+  });
+  create.setAttribute('aria-label', 'New note');
+  function closeModes() {
+    modes?.remove();
+    modes = null;
+    create.setAttribute('aria-expanded', 'false');
+  }
+
+  // The count covers every page. Leave a way to make the first note.
   function drawPill() {
-    if (!notes.length && !(list && waiting().length)) { pill?.remove(); pill = null; closeList(); return; }
-    if (!pill) {
-      pill = document.createElement('button');
-      pill.className = 'pill';
-      ui.appendChild(pill);
-      pill.addEventListener('click', (e) => {
-        e.stopPropagation();
+    const dark = pageDark();
+    tone(tools, dark);
+    if (modes) tone(modes, dark);
+    tools.hidden = !!(field || pick);
+    create.textContent = notes.length ? '+' : '+ Note';
+    if (!notes.length) {
+      pill?.remove();
+      pill = null;
+      if (!waiting().length) closeList();
+    } else {
+      if (!pill) pill = button('pill', '', tools, () => {
         if (list) return closeList();
+        closeModes();
         hideCard();
         openList();
         draw();
       });
+      const labels = { ask: 'question', done: 'done', open: 'open', check: 'to check', removed: 'removed' };
+      pill.textContent = Object.entries(labels).map(([state, name]) => {
+        const count = notes.filter((n) => stateOf(n) === state).length;
+        return count && `${count} ${name}${state === 'ask' && count > 1 ? 's' : ''}`;
+      }).filter(Boolean).join(' · ');
     }
-    const open = notes.filter((n) => stateOf(n) === 'open').length, check = notes.length - open;
-    pill.textContent = [open && `${open} open`, check && `${check} to check`].filter(Boolean).join(' · ');
-    pill.style.visibility = notes.length ? '' : 'hidden';
-    tone(pill, pageDark());
+    if (!tools.hidden) ui.style.setProperty('--above-tools', (innerHeight - tools.getBoundingClientRect().top + 8) + 'px');
     if (list) drawList();
+    const gone = waiting();
+    if (!list && gone.length) {
+      if (!notice) notice = makeUndo(div('notice panel'));
+      tone(notice.parentElement, dark);
+      notice.querySelector('.count').textContent = `${gone.length} approved`;
+    } else if (notice) {
+      notice.parentElement.remove();
+      notice = null;
+    }
   }
 
-  const ORDER = ['ask', 'removed', 'done', 'open'];
+  const ORDER = ['ask', 'check', 'removed', 'done', 'open'];
 
   const CHECK = icon('M2.5 7.5l3 3 6-6.5');
 
-  function openList() {
-    const el = div('list');
-    const head = div('bar head', el), rows = div('rows', el), undo = div('bar undo', el);
-    list = { el, head, body: rows, undo, rows: new Map() };
-    const button = (cls, html, parent, does) => {
-      const b = document.createElement('button');
-      b.className = cls;
-      b.innerHTML = html;
-      b.addEventListener('click', (e) => { e.stopPropagation(); does(); });
-      parent.appendChild(b);
-    };
-    div('count', head);
-    button('all', CHECK + 'Approve all', head, () => approve(notes.filter((n) => stateOf(n) === 'done').map((n) => n.id)));
+  function makeUndo(parent) {
+    const undo = div('bar undo', parent);
     div('count', undo).setAttribute('role', 'status');
     button('back', ICONS.back + 'Undo', undo, undoApprove);
+    return undo;
+  }
+
+  const REQUEST = 'Read my feedbacks and fix. In .hostnote.md, act on each note with no → reply. Append " → done: what changed" or " → ask: question". Never delete a line.';
+
+  // Only a link to a separate confirmation page. The app under review cannot send a prompt.
+  async function offerHandoff(parent) {
+    const bar = div('bar', parent);
+    div('count', bar);
+    try {
+      const res = await fetch(API + '/agent', { cache: 'no-store' });
+      const agent = res.ok && await res.json();
+      if (agent?.label && agent.url) {
+        const url = new URL(agent.url);
+        if (url.protocol === 'http:' && url.hostname === location.hostname && url.port !== location.port && !url.username && !url.password) {
+          const link = document.createElement('a');
+          link.href = url.href;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.textContent = 'Send to ' + agent.label;
+          bar.append(link);
+          return;
+        }
+      }
+    } catch {}
+    const request = div('request', parent);
+    request.textContent = REQUEST;
+    request.hidden = true;
+    const copy = button('copy', 'Copy request', bar, async () => {
+      try {
+        await navigator.clipboard.writeText(REQUEST);
+        copy.textContent = 'Copied';
+        request.hidden = true;
+      } catch {
+        copy.textContent = 'Select and copy below';
+        request.hidden = false;
+      }
+    });
+  }
+
+  function openList() {
+    const el = div('list panel');
+    const head = div('bar head', el), rows = div('rows', el);
+    list = { el, head, body: rows, undo: makeUndo(el), rows: new Map() };
+    list.handoff = div('handoff', el);
+    div('count', head);
+    button('all', CHECK + 'Approve all', head, () => approve(list.visible.filter((n) => stateOf(n) === 'done')));
   }
 
   function drawList() {
     tone(list.el, pageDark());
+    list.visible = notes;
     const rows = notes.map((n) => ({ id: n.id, state: stateOf(n), note: n.note, reply: replyOf(n),
-      meta: [labelOf(n), n.page, unplaced.includes(n) && 'not placed'].filter(Boolean).join(' · ') }))
+      meta: [labelOf(n), n.page, drawn.get(n.id)?.at?.changed && 'Text changed', unplaced.includes(n) && 'not placed'].filter(Boolean).join(' · ') }))
       .sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
     const gone = waiting();
     // Drawn again only when something changed, row by row: the list keeps its scroll and focus.
     const shown = JSON.stringify([rows, gone.length]);
     if (list.shown === shown) return;
     list.shown = shown;
+    const open = rows.filter((r) => r.state === 'open').length;
+    list.handoff.hidden = !open;
+    if (open) {
+      if (!list.handoff.firstChild) offerHandoff(list.handoff);
+      list.handoff.querySelector('.count').textContent = `${open} open`;
+    }
     const done = rows.filter((r) => r.state === 'done').length;
     list.head.hidden = !done && !(rows.length && gone.length);
-    list.head.querySelector('.count').textContent = `${done} done`;
+    list.head.querySelector('.count').textContent = `${done} done · all pages`;
     list.head.querySelector('.all').hidden = !done;
     list.undo.hidden = !gone.length;
     if (gone.length) list.undo.querySelector('.count').textContent = `${gone.length} ${gone.every((h) => h.state === 'removed') ? 'closed' : 'approved'}`;
@@ -579,7 +768,7 @@
       check.title = r.state === 'removed' ? 'Close' : 'Approve';
       check.setAttribute('aria-label', check.title);
       check.innerHTML = CHECK;
-      check.addEventListener('click', (e) => { e.stopPropagation(); approve([r.id]); });
+      check.addEventListener('click', (e) => { e.stopPropagation(); approve(list.visible.filter((n) => n.id === r.id)); });
       row.append(check);
     }
     return row;
@@ -596,24 +785,27 @@
       .onfinish = () => { el.remove(); body.hidden = !body.firstChild; };
   }
 
-  // ---- Approving in the list ----------------------------------------------------------------
+  // ---- Approving notes ----------------------------------------------------------------------
 
   // The notes go from view at once, and from the file when the time to undo ends.
   let undoTimer = 0;
-  function approve(ids) {
+  function approve(selected) {
+    const ids = selected.map((n) => n.id);
     const focused = root.activeElement, row = focused?.closest('.row'), keys = focused?.matches(':focus-visible');
-    const checks = [...list.body.querySelectorAll('.row:not([inert]) .check')];
+    const checks = list ? [...list.body.querySelectorAll('.row:not([inert]) .check')] : [];
     const others = checks.filter((c) => !ids.includes(rowId(c.parentElement)));
     const next = others.find((c) => row && row.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING) || others.at(-1);
-    list.top = list.body.scrollTop;
-    // One row less leaves the others where they are, the next one under the pointer.
-    list.el.style.minHeight = ids.length === 1 && notes.length > 1 ? list.el.offsetHeight + 'px' : '';
-    for (const n of notes) if (ids.includes(n.id)) held.set(n.id, { as: JSON.stringify(n), state: stateOf(n) });
+    if (list) {
+      list.top = list.body.scrollTop;
+      // One row less leaves the others where they are, the next one under the pointer.
+      list.el.style.minHeight = ids.length === 1 && notes.length > 1 ? list.el.offsetHeight + 'px' : '';
+    }
+    for (const n of selected) held.set(n.id, { note: n, state: stateOf(n) });
     clearTimeout(undoTimer);
     undoTimer = setTimeout(sendApproved, 6000);
     show();
     draw();
-    if (focused) (row && next ? next : list.undo.querySelector('button')).focus({ preventScroll: !keys });
+    if (focused) (row && next ? next : (list?.undo || notice)?.querySelector('button'))?.focus({ preventScroll: !keys });
   }
   const rowId = (el) => [...list.rows].find(([, r]) => r.el === el)?.[0];
 
@@ -623,6 +815,7 @@
     for (const id of back) held.delete(id);
     show();
     draw();
+    if (!list) return;
     list.body.scrollTop = list.top;
     list.rows.get(back[0])?.el.querySelector('.check').focus({ preventScroll: true });
   }
@@ -635,9 +828,10 @@
     if (!id) return null;
     if (!h?.over) return Promise.resolve();
     h.sent = true;
-    return fetch(`${API}/notes/${id}`, { method: 'DELETE', keepalive: true })
-      .then((res) => { if (!res.ok) throw new Error(res.status); loaded = loaded.filter((n) => n.id !== id); })
-      .catch(() => { held.delete(id); show(); });
+    return remove(h.note, true).then((ok) => {
+      if (ok) loaded = loaded.filter((n) => n.id !== id);
+      else { held.delete(id); show(); }
+    });
   }
   async function sendApproved() {
     clearTimeout(undoTimer);
@@ -654,7 +848,8 @@
   addEventListener('pagehide', () => { sendApproved(); while (sendNext()); });
 
   function closeList() {
-    list?.el.remove();
+    if (!list) return;
+    list.el.remove();
     list = null;
     sendApproved();
   }
@@ -703,12 +898,16 @@
   function fillCard() {
     const c = card;
     const n = notes.find((x) => x.id === c.id);
-    const shown = JSON.stringify(n);
+    const at = drawn.get(c.id)?.at;
+    const changed = at?.changed || (!at && !!n?.text);
+    const shown = JSON.stringify([n, changed, !!at]);
     if (!n || c.edit || c.shown === shown) return;
     c.shown = shown;
+    c.note = n;
     const state = stateOf(n);
     c.el.replaceChildren();
     c.el.dataset.state = state;
+    if (changed) div('quote', c.el).textContent = `${at ? 'Text changed' : 'Not placed'} · “${n.text}”`;
     const text = div('text', c.el);
     text.textContent = n.note;
     if (state !== 'removed') text.addEventListener('click', (e) => { e.stopPropagation(); editCard(); });
@@ -724,17 +923,18 @@
       b.className = name;
       b.title = label;
       b.setAttribute('aria-label', label);
-      b.innerHTML = ICONS[name];
+      b.innerHTML = ICONS[name] || '';
       if (name !== 'del') b.append(label);
       b.addEventListener('mousedown', (e) => e.preventDefault()); // an open field keeps its focus, and what is typed in it
       b.addEventListener('click', (e) => { e.stopPropagation(); does(); });
       acts.appendChild(b);
     };
     const close = async () => {
-      hideCard();
-      loaded = loaded.filter((x) => x.id !== n.id);
-      show();
-      await fetch(`${API}/notes/${n.id}`, { method: 'DELETE' }).catch(() => {});
+      c.saving = true;
+      const ok = await remove(n);
+      c.saving = false;
+      if (ok && card === c) hideCard();
+      else if (card === c && c.edit) c.endEdit();
       load();
     };
     if (state === 'open') return button('del', 'Delete', close);
@@ -744,16 +944,18 @@
         load();
       });
     } else button('reopen', 'Reopen', reopen);
-    button('close', state === 'removed' ? 'Close' : 'Approve', close);
+    if (state === 'ask') button('answer', 'Answer', () => { c.endEdit?.(); editCard(true); });
+    if (state === 'removed') button('close', 'Close', close);
+    else button('close', 'Approve', () => { c.endEdit?.(); approve([n]); });
   }
 
   function hideCard() { cancelHide(); card?.el.remove(); card = null; schedule(); }
 
   // The card's text becomes a field of the same size: Return saves, Escape or a click elsewhere
   // cancels. Saving an answered note's new text opens it again.
-  function editCard() {
-    const n = card && notes.find((x) => x.id === card.id);
-    if (!n || card.edit || stateOf(n) === 'removed') return;
+  function editCard(answering = false) {
+    const n = card?.note;
+    if (!n || card.edit || card.saving || stateOf(n) === 'removed' || (answering && stateOf(n) !== 'ask')) return;
     const c = card;
     c.pinned = true;
     cancelHide();
@@ -761,27 +963,36 @@
     const input = document.createElement('textarea');
     input.className = 'edit';
     input.spellcheck = true;
-    input.value = n.note;
+    input.value = answering ? '' : n.note;
+    if (answering) input.placeholder = 'Your answer';
     c.edit = input;
     text.style.display = 'none';
-    text.after(input);
+    const acts = c.el.querySelector('.acts');
+    c.el.classList.toggle('answering', answering);
+    if (answering) acts.before(input);
+    else text.after(input);
+    const explicit = answering || matchMedia('(pointer: coarse)').matches;
+    acts.hidden = explicit;
     const end = c.endEdit = () => {
       if (c.edit !== input) return;
       c.edit = null;
       input.remove();
+      c.el.querySelector('.controls')?.remove();
+      acts.hidden = false;
+      c.el.classList.remove('answering');
       text.style.display = '';
-      if (card === c) fillCard();
+      if (card === c) show();
       schedule();
     };
-    oneLineField(input, async () => {
-      const note = oneLine(input.value);
-      end();
-      // Empty keeps the old text: no note is deleted by accident.
-      if (!note || note === n.note) return;
-      const res = await save(n.id, note);
-      if (res?.status === 404 && card === c) { text.textContent = 'This note has gone from the notes file.'; c.shown = null; }
-      schedule();
-    }, (e) => { if (!c.el.contains(e?.relatedTarget ?? null)) end(); }); // Tab to the card's buttons keeps what is typed
+    const submit = c.submit = async () => {
+      if (c.saving) return;
+      const typed = oneLine(input.value);
+      if (!typed || (!answering && typed === n.note)) return end();
+      const note = answering ? `${n.note} · Question: ${replyOf(n)} · Answer: ${typed}` : typed;
+      if (await save(c, { note }, n)) end();
+    };
+    if (explicit) saveButtons(c.el, submit, end);
+    oneLineField(input, submit, end);
     input.focus({ preventScroll: true });
     input.setSelectionRange(input.value.length, input.value.length);
     placeCard();
@@ -791,10 +1002,9 @@
 
   // Saved as open at once, with what is typed in its field; then the field, to say what is still wrong.
   async function reopen() {
-    const c = card, n = notes.find((x) => x.id === c.id);
-    const res = await save(n.id, oneLine(c.edit?.value) || n.note);
-    if (!res?.ok || card !== c) return;
-    const typed = c.edit?.value;
+    const c = card, n = c.note, input = c.edit;
+    if (!await save(c, { note: oneLine(input?.value) || n.note }, n) || card !== c || c.edit !== input) return;
+    const typed = input?.value;
     if (c.edit) c.endEdit();
     editCard();
     if (typed) { c.edit.value = typed; placeCard(); }
@@ -803,6 +1013,7 @@
   function placeCard() {
     const d = drawn.get(card.id);
     let anchor;
+    const view = fit(card.el);
     if (card.edit) grow(card.edit);
     tone(card.el, d?.at ? d.dark : pageDark());
     if (d?.at) anchor = d.mark.getBoundingClientRect();
@@ -812,20 +1023,39 @@
     const x = Math.min(Math.max(anchor.left + anchor.width / 2 - 16, 4), innerWidth - w - 4);
     let y = anchor.top - h - 2;
     if (y < 4) y = anchor.bottom + 2;
-    place(card.el, x, Math.max(4, Math.min(y, innerHeight - h - 4)));
+    place(card.el, x, Math.max(view.top, Math.min(y, view.bottom - h)));
   }
 
   // ---- The note field ---------------------------------------------------------------------
+
+  // A phone keyboard can shrink and pan the visible part of the window without a resize.
+  function fit(el) {
+    const top = (window.visualViewport?.offsetTop || 0) + 4;
+    const height = (window.visualViewport?.height || innerHeight) - 8;
+    el.style.maxHeight = height + 'px';
+    el.style.setProperty('--context', Math.max(20, (height - 116) / 2) + 'px');
+    return { top, bottom: top + height };
+  }
 
   function grow(input) {
     input.style.height = '0';
     input.style.height = input.scrollHeight + 'px';
   }
 
+  function saveButtons(el, save, cancel) {
+    const controls = div('controls', el);
+    div('error', controls).setAttribute('role', 'alert');
+    button('cancel', 'Cancel', controls, cancel);
+    button('save', 'Save', controls, save);
+    controls.addEventListener('mousedown', (e) => e.preventDefault());
+    return controls;
+  }
+
   // A field of ours for one line of text, which wraps and grows: pasted line breaks become spaces, the page hears none of its keys,
   // Return calls enter, Escape and a click elsewhere call cancel.
   function oneLineField(input, enter, cancel) {
     input.addEventListener('paste', (e) => {
+      if (input.readOnly) return;
       const text = e.clipboardData?.getData('text');
       if (text == null) return;
       e.preventDefault();
@@ -834,12 +1064,16 @@
     });
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); enter(); }
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!e.repeat) enter(); }
       else if (e.key === 'Escape') { e.preventDefault(); cancel(); }
     });
     input.addEventListener('input', schedule);
     for (const type of ['keyup', 'keypress', 'input']) input.addEventListener(type, (e) => e.stopPropagation());
-    input.addEventListener('blur', cancel);
+    input.addEventListener('blur', (e) => {
+      // Moving to a button or dismissing the touch keyboard keeps the draft.
+      if (input.readOnly || input.parentElement?.contains(e.relatedTarget) || matchMedia('(pointer: coarse)').matches) return;
+      cancel();
+    });
   }
 
   const PLACEHOLDERS = { layout: 'What should change here?', add: 'What should go here?' };
@@ -854,6 +1088,7 @@
     input.spellcheck = true;
     el.appendChild(input);
     const f = { el, input, pending, anchor, spot, range, lines: [], done: false };
+    saveButtons(el, () => submit(f), closeField);
     field = f;
     tone(el, isDark(anchor));
     f.above = spot.bottom + 6 + el.offsetHeight > innerHeight - 4;
@@ -866,10 +1101,11 @@
   // It opens below its spot, or above when there is no room, and grows away from it.
   function placeField() {
     const { el, spot, above, input } = field;
+    const view = fit(el);
     grow(input);
     const w = el.offsetWidth, h = el.offsetHeight;
     const y = above ? spot.top - h - 6 : spot.bottom + 6;
-    place(el, Math.max(4, Math.min(spot.left, innerWidth - w - 4)), Math.max(4, Math.min(y, innerHeight - h - 4)));
+    place(el, Math.max(4, Math.min(spot.left, innerWidth - w - 4)), Math.max(view.top, Math.min(y, view.bottom - h)));
   }
 
   function closeField() {
@@ -884,15 +1120,11 @@
   }
 
   async function submit(f) {
-    if (f.done) return;
+    if (f.done || f.saving) return;
     const note = oneLine(f.input.value);
-    closeField();
-    if (!note) return;
+    if (!note) return closeField();
     const body = { ...f.pending, note, page: location.pathname };
-    try {
-      const res = await fetch(API + '/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-      if (res.ok) { loaded.push(await res.json()); anchors.clear(); show(); }
-    } catch {}
+    if (await save(f, body) && field === f) closeField();
   }
 
   // ---- Adding -----------------------------------------------------------------------------
@@ -924,7 +1156,16 @@
   function textNote({ range, el, text }) {
     const rects = [...range.getClientRects()].filter((r) => r.width || r.height);
     const last = rects[rects.length - 1] || range.getBoundingClientRect();
-    openField({ kind: 'text', selector: selectorOf(el), text }, last, el, range);
+    const pending = { kind: 'text', selector: selectorOf(el), text };
+    const flat = el.textContent.replace(/\s/g, ''), needle = text.replace(/\s/g, '');
+    if (flat.indexOf(needle) !== flat.lastIndexOf(needle)) {
+      const prefix = document.createRange();
+      prefix.selectNodeContents(el);
+      prefix.setEnd(range.startContainer, range.startOffset);
+      pending.offset = prefix.toString().replace(/\s/g, '').length;
+      pending.length = flat.length;
+    }
+    openField(pending, last, el, range);
   }
 
   // ---- The "Add note" button ----------------------------------------------------------------
@@ -991,15 +1232,18 @@
 
   function setPick(mode) {
     pick = mode;
+    closeModes();
     closeList();
     hoverOutline?.remove();
     hoverOutline = null;
     hint?.remove();
     hint = null;
+    ui.classList.toggle('picking', !!mode);
     if (mode) {
       document.documentElement.setAttribute('data-hostnote-pick', '');
       hint = div('hint');
-      hint.innerHTML = `<b>${HINTS[mode][0]}</b>: ${HINTS[mode][1]}`;
+      hint.innerHTML = `<b>${HINTS[mode][0]}</b>: ${matchMedia('(pointer: coarse)').matches ? 'tap the page' : HINTS[mode][1]}`;
+      button('cancel', 'Cancel', hint, () => setPick(null));
     } else document.documentElement.removeAttribute('data-hostnote-pick');
     schedule();
   }
@@ -1070,6 +1314,7 @@
   addEventListener('keydown', (e) => {
     const on = e.composedPath()[0];
     if (on === field?.input || on === card?.edit) return;
+    if (saving() && e.key !== 'Escape') return;
     const k = letter(e);
     if (!e.metaKey && !e.altKey && !e.ctrlKey && !e.repeat && (MODES[k] || k === 'n') && !typing(e)) {
       if (MODES[k] && e.shiftKey) return;
@@ -1085,13 +1330,22 @@
     if (ours(e) && ['Tab', 'Enter', ' '].includes(e.key)) { if (e.repeat && e.key === 'Enter') e.preventDefault(); e.stopImmediatePropagation(); return; }
     const panel = card?.pinned ? card.el : list?.el;
     if (panel && e.key === 'Tab' && !typing(e)) { stop(e); panel.querySelector('.acts button, .bar:not([hidden]) button:not([hidden]), .row .open').focus(); return; }
+    if (e.key === 'Escape' && field) { stop(e); closeField(); return; }
+    if (e.key === 'Escape' && modes) { stop(e); closeModes(); return; }
     if (e.key === 'Escape' && list) { stop(e); closeList(); return; }
     if (e.key === 'Escape' && pick) { stop(e); setPick(null); return; }
     if (card?.pinned && !['Shift', 'Alt', 'Meta', 'Control', 'CapsLock'].includes(e.key)) hideCard();
   }, true);
 
+  // A click on a mark or the pill must not replace a draft before its request answers.
+  ui.addEventListener('click', (e) => { if (saving()) stop(e); }, true);
   addEventListener('pointerdown', (e) => {
-    if (ours(e)) return;
+    if (ours(e) || saving()) return;
+    if (field || card?.edit) {
+      if (e.pointerType === 'touch') return;
+      closeField();
+    }
+    closeModes();
     if (card?.pinned) hideCard();
     closeList();
     if (e.button === 0) { pressing = true; schedule(); }
@@ -1106,6 +1360,7 @@
     // A release the page never heard of (a context menu took it).
     if (pressing && !e.buttons) { pressing = false; schedule(); }
     if (gesture) {
+      if (e.pointerType === 'touch') return; // let a swipe scroll the page
       e.stopImmediatePropagation();
       const dx = e.clientX - gesture.x, dy = e.clientY - gesture.y;
       if (!gesture.dragging && Math.hypot(dx, dy) > 4) {
@@ -1159,17 +1414,19 @@
 
   addEventListener('scroll', schedule, { capture: true, passive: true });
   addEventListener('resize', schedule);
+  window.visualViewport?.addEventListener('resize', schedule);
+  window.visualViewport?.addEventListener('scroll', schedule);
   new MutationObserver(() => { anchors.clear(); schedule(); })
     .observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
   setInterval(() => {
-    if (location.pathname !== page) { page = location.pathname; current = null; hideCard(); }
+    if (location.pathname !== page) { page = location.pathname; current = null; hideCard(); closeField(); sendApproved(); }
     schedule();
   }, 250);
 
   // Closed when the page goes away: a page Chrome keeps for Back would keep its connection too, and
   // after six of them no request gets through.
   let events = null;
-  const listen = () => { events = new EventSource(API + '/events'); events.onmessage = load; load(); };
+  const listen = () => { events = new EventSource(API + '/events'); events.onopen = events.onmessage = load; load(); };
   addEventListener('pagehide', () => events.close());
   addEventListener('pageshow', (e) => { if (e.persisted) listen(); });
   listen();

@@ -1,0 +1,184 @@
+// Run separately. Stand in for every command, including Rex. Never send input to a real pane.
+import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hostnote-agent-'));
+const block = 'block:11111111-2222-3333-4444-555555555555';
+const session = 'session:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+const thread = 'f7dce332-b062-4144-993e-f94a0fb71392';
+const folder = path.join(dir, 'My app');
+const sent = [];
+let pane = { name: 'codex', app: 'codex', multiple: true };
+
+function command(tool, args) {
+  const { name, app, pid = 42, status = 'idle' } = pane;
+  if (tool === 'lsof') {
+    const locks = path.join(dir, 'thread-writer-locks');
+    if (args.includes('-Fn')) {
+      assert.deepEqual(args, ['-nP', '-p', String(pid), '-Fn']);
+      const second = pane.multiple || (sent.length && pane.switched);
+      const other = pane.switched ? path.join(dir, 'other-account', 'thread-writer-locks') : locks;
+      return 'p' + pid + '\nfcwd\nn/private/tmp/project\nf9\nn/private/tmp/cache.lock\nf31\nn' +
+        path.join(locks, thread + '.lock') + '\n' +
+        (second ? 'f52\nn' + path.join(other, block.slice(6) + '.lock') + '\n' : '');
+    }
+    assert.deepEqual(args, ['-nP', '-a', '-p', String(pid), '-t', path.join(locks, thread + '.lock')]);
+    return pane.lock || pid;
+  }
+  if (tool === 'codex') {
+    if (pane.failed) throw new Error('private error');
+    if (pane.queueError) throw pane.queueError;
+    sent.push(args);
+    return '';
+  }
+  assert.equal(tool, 'rex');
+  assert.equal(args.shift(), '--autostart=false');
+  if (args[1] === 'inspect') {
+    assert.deepEqual(args, ['block', 'inspect', block, '--json']);
+    return { block: { block_id: pane.block || block }, session_id: session };
+  }
+  assert.deepEqual(args.splice(0, 6), ['block', 'call', '-s', session, '-b', block]);
+  const owner = { pid, name };
+  switch (args[0]) {
+    case 'process': return { foreground: owner };
+    case 'program_status': return { records: app ? [{ app, owner: pane.owner || owner, state: sent.length && pane.after || status }] : [] };
+    case 'modes': return { modes: [{ name: 'bracketed_paste', set: true }] };
+    case 'format': return { id: 7, total: 2000000, content: 'old text' };
+    case 'blob_read': {
+      assert.deepEqual(JSON.parse(args[1]), { id: 7, offset: 2000000 - 8192 });
+      const rule = '─'.repeat(120);
+      const text = sent.length ? sent[0].slice(6, -6) + (pane.extra || '') : pane.draft || '';
+      const wrapped = text.length > 118 ? text.slice(0, 118) + '\n  ' + text.slice(118) : text;
+      let data = rule + '\n❯\u00a0' + wrapped + '\n' + rule + '\n  ? for shortcuts';
+      if (name === 'codex') {
+        const hints = wrapped ? '' : '← for agents · ? for shortcuts';
+        data = '\n› ' + (wrapped || 'Ask Codex to do anything') + '\n\n  GPT-6.3-Astra ' + (pane.offline
+          ? 'default · /private/tmp/agent-preview\n  ' + hints
+          : 'xhigh · Context 34% used · weekly 58% left · main ·\n  Main [default]\n  ' + hints + '          ⚠ 5 warnings · f2 to view');
+      } else if (name.startsWith('grok')) {
+        data = '╭' + rule + '╮\n│ ❯ ' + wrapped.replace('\n', ' │\n│ ') + ' │\n╰───── Grok 4.6 (high) · plan ─╯\n\n     [stable]  ';
+      } else if (name === 'agy') {
+        data = rule + '\n> ' + (wrapped || 'Auto mode: edits & safe commands auto-approved (shift+tab to cycle)') + '\n' + rule +
+          '\n' + (wrapped ? '' : '? for shortcuts') + '                                      auto · Gemini Neon · high';
+      } else if (name === 'antigravity') {
+        data = rule + '\n> ' + (wrapped || 'Plan mode: research & plan only (shift+tab to cycle)') + '\n' + rule + '\nplan · Gemini Neon · high';
+      }
+      return { id: 7, eof: true, data: pane.screen || data };
+    }
+    case 'write': {
+      const { data } = JSON.parse(args[1]);
+      sent.push(data);
+      return { bytes_written: Buffer.byteLength(data) };
+    }
+    default: assert.fail('Unexpected Rex command');
+  }
+}
+
+try {
+  Object.assign(process.env, { PATH: dir, CODEX_HOME: dir, CODEX_THREAD_ID: thread, CLAUDE_CONFIG_DIR: dir });
+  childProcess.execFile = (tool, args, options, done) => {
+    const result = command(tool, args);
+    done(null, { stdout: tool === 'lsof' ? String(result) : JSON.stringify(result) });
+  };
+  syncBuiltinESMExports();
+  const { connectAgent } = await import('./agent.mjs');
+  delete process.env.REX_BLOCK;
+  assert.equal(await connectAgent(folder), null);
+  process.env.REX_BLOCK = block;
+  assert.equal(await connectAgent(dir + '\rwhoami'), null);
+  const codex = await connectAgent(folder);
+  assert.equal(codex.label, 'Codex');
+  for (const change of [{ pid: 43 }, { owner: { pid: 7, name: 'codex' } }, { block: 'other' },
+    { lock: 43 }, { status: 'blocked' }, { status: 'error' }, { failed: true }]) {
+    pane = { name: 'codex', app: 'codex', ...change };
+    const result = await codex.send();
+    assert.equal(result.ok, false);
+    assert.ok(!result.message.includes('private error'));
+  }
+  assert.deepEqual(sent, []);
+  pane = { name: 'codex', app: 'codex', status: 'working', multiple: true };
+  const both = await Promise.all([codex.send(), codex.send()]);
+  assert.deepEqual(both.map(r => r.ok), [true, false]);
+  const prompt = sent[0][4];
+  assert.ok(prompt.startsWith('Read my feedbacks and fix') && prompt.includes(path.join(folder, '.hostnote.md')));
+  assert.deepEqual(sent, [['queue', '--thread', thread, '--message', prompt]]);
+  console.log('ok   only the original live Codex thread, one queue request per click');
+
+  sent.length = 0;
+  const paste = '\x1b[200~' + prompt + '\x1b[201~';
+  const queueError = { code: 1, stdout: '', stderr:
+    'WARNING: proceeding, even though we could not create PATH aliases: Operation not permitted (os error 1)\n' +
+    'Error: failed to start embedded app server: Operation not permitted (os error 1)\n' };
+  for (const change of [{ multiple: true }, { status: 'working' }, { draft: 'unfinished' }, { screen: 'Allow this command?' },
+    { queueError: { ...queueError, killed: true } }, { queueError: { ...queueError, stdout: 'possibly queued' } }]) {
+    pane = { name: 'codex', app: 'codex', queueError, ...change };
+    assert.equal((await codex.send()).ok, false);
+    assert.deepEqual(sent, []);
+  }
+  for (const change of [{ after: 'working' }, { switched: true }]) {
+    sent.length = 0;
+    pane = { name: 'codex', app: 'codex', queueError, ...change };
+    assert.equal((await codex.send()).ok, false);
+    assert.deepEqual(sent, [paste]);
+  }
+  for (const offline of [false, true]) {
+    sent.length = 0;
+    pane = { name: 'codex', app: 'codex', queueError, offline };
+    assert.equal((await codex.send()).ok, true);
+    assert.deepEqual(sent, [paste, '\r']);
+  }
+  console.log('ok   terminal fallback requires an idle Codex prompt and one conversation before paste and Return');
+
+  sent.length = 0;
+  fs.mkdirSync(path.join(dir, 'sessions'));
+  const claudeSession = sessionId => fs.writeFileSync(path.join(dir, 'sessions/42.json'), JSON.stringify({ pid: 42, sessionId }));
+  claudeSession(thread);
+  pane = { name: 'claude', app: 'claude-code' };
+  const claude = await connectAgent(folder);
+  claudeSession(block.slice(6));
+  assert.equal((await claude.send()).ok, false);
+  claudeSession(thread);
+  pane.status = 'working';
+  assert.equal((await claude.send()).ok, false);
+  pane.status = 'idle';
+  pane.draft = 'unfinished';
+  assert.equal((await claude.send()).ok, false);
+  assert.deepEqual(sent, []);
+  for (const change of [{ after: 'blocked' }, { extra: 'new input' }]) {
+    sent.length = 0;
+    pane = { name: 'claude', app: 'claude-code', ...change };
+    assert.equal((await claude.send()).ok, false);
+    assert.deepEqual(sent, [paste]);
+  }
+  sent.length = 0;
+  pane = { name: 'claude', app: 'claude-code' };
+  assert.equal((await claude.send()).ok, true);
+  assert.deepEqual(sent, [paste, '\r']);
+  console.log('ok   Claude keeps its own conversation, drafts and permission prompts');
+
+  for (const [name, label] of [['grok-1.0.112-macos-aarch64', 'Grok'], ['antigravity', 'agy'], ['agy', 'agy']]) {
+    sent.length = 0;
+    pane = { name };
+    const agent = await connectAgent(folder);
+    assert.equal(agent.label, label);
+    pane.screen = 'Do you trust this workspace?';
+    assert.equal((await agent.send()).ok, false);
+    delete pane.screen;
+    pane.draft = 'unsent draft';
+    assert.equal((await agent.send()).ok, false);
+    assert.deepEqual(sent, []);
+    delete pane.draft;
+    assert.equal((await agent.send()).ok, true);
+    assert.deepEqual(sent, [paste, '\r']);
+    console.log('ok   ' + label + (name === 'agy' ? ' (auto)' : ' (plan)') + ' needs its empty prompt and the full pasted request');
+  }
+
+  pane = { name: 'zsh' };
+  assert.equal(await connectAgent(folder), null);
+} finally {
+  fs.rmSync(dir, { recursive: true, force: true });
+}
