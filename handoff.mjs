@@ -48,7 +48,8 @@ ${body}
 </form></main>
 <script nonce="${nonce}">
   document.querySelector('#leave').onclick = () => {
-    window.close();
+    // Terminal Browser 0.19 stops, with every pane it shows, after a page closes itself (its issue 248).
+    if (!navigator.userAgent.includes('terminal-browser/')) window.close();
     document.querySelector('main').textContent = 'Close this tab to return to the review.';
   };
   document.querySelector('form').onsubmit = () => {
