@@ -436,7 +436,7 @@ else {
   ].join('\n'));
   const debugPort = 9300 + Math.floor(Math.random() * 500);
   const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${debugPort}`, `--user-data-dir=${path.join(out, 'chrome')}`,
-    '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--window-size=1000,700', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    '--no-first-run', '--no-default-browser-check', '--window-size=1000,700', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   let stderr = '';
   chrome.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-2000); });
   chrome.on('error', (err) => { chromeFailure = err.message; });
@@ -488,6 +488,7 @@ else {
     const cardBg = () => layer(`getComputedStyle(r.querySelector('.card')).backgroundColor`);
 
     await send('Page.enable');
+    await send('Emulation.setScrollbarsHidden', { hidden: true }); // one check shows them; the --hide-scrollbars flag would not let it
     await send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 700, deviceScaleFactor: 2, mobile: false });
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
     await send('Page.navigate', { url: base + '/' });
@@ -658,6 +659,41 @@ else {
       assert.ok(all.height > one.height + 50 && (await boxed('.field textarea')).hidden <= 0 && inWindow(all), JSON.stringify([one, all]));
       await shot('field-long.png');
       await key('Escape', 'Escape');
+    });
+    await check('the field, a card and its mark stay clear of the page\'s scrollbar, and where they were without one', async () => {
+      const mark = `r.querySelector('.mark[data-id="e1e1"]')`;
+      const until = async (expr) => { for (let i = 0; i < 40 && !await layer(expr); i++) await sleep(50); };
+      await js(`document.head.insertAdjacentHTML('beforeend', '<style id="bar">::-webkit-scrollbar { width: 15px; } body { margin: 0; } main { padding: 0; }</style>')`);
+      try {
+        for (const bar of [15, 0]) for (const width of [420, 577, 1000]) {
+          await send('Emulation.setScrollbarsHidden', { hidden: !bar });
+          await send('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 2, mobile: false });
+          await until(`innerWidth === ${width} && innerWidth - document.documentElement.clientWidth === ${bar}`);
+          const room = await js('document.documentElement.clientWidth'), at = `${width} wide, scrollbar ${bar}`;
+          assert.equal(await js('innerWidth') - room, bar, at);
+          await mouse('mousePressed', room - 20, 600, ALT);
+          await mouse('mouseReleased', room - 20, 600, ALT);
+          await until(`r.querySelector('.field')`);
+          const field = await boxed('.field'), save = await boxed('.field .save');
+          assert.deepEqual([field.left, field.right], [Math.max(4, room - 484), room - 4], 'field, ' + at);
+          assert.ok(save.right < field.right, 'Save, ' + at);
+          await key('Escape', 'Escape');
+          await until(`${mark}.getBoundingClientRect().right === ${room - 2}`);
+          assert.equal(await layer(`${mark}.getBoundingClientRect().right`), room - 2, 'mark, ' + at);
+          await mouse('mouseMoved', ...await centre(mark));
+          await until(`r.querySelector('.card')`);
+          const card = await boxed('.card');
+          assert.deepEqual([card.left, card.right], [Math.max(4, room - 484), room - 4], 'card, ' + at);
+          await mouse('mouseMoved', 5, 690);
+          await until(`!r.querySelector('.card')`);
+        }
+      } finally {
+        await key('Escape', 'Escape');
+        await js(`document.querySelector('#bar').remove()`);
+        await send('Emulation.setScrollbarsHidden', { hidden: true });
+        await send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 700, deviceScaleFactor: 2, mobile: false });
+        await until('innerWidth === 1000');
+      }
     });
     await check('select text, C, type, Return: a note on that text', async () => {
       await js(`(() => { const t = document.querySelector('p').firstChild; const r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 4); getSelection().removeAllRanges(); getSelection().addRange(r); })()`);

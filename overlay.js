@@ -169,6 +169,8 @@
   const ui = root.querySelector('.ui');
   const attach = () => { if (!host.isConnected) document.documentElement.appendChild(host); };
   attach();
+  // The room between the window's edges. innerWidth also counts the page's scrollbar.
+  const viewWidth = () => host.clientWidth;
   const pickStyle = document.createElement('style');
   pickStyle.textContent = 'html[data-hostnote-pick], html[data-hostnote-pick] * { cursor: crosshair !important; }';
   (document.head || document.documentElement).appendChild(pickStyle);
@@ -369,7 +371,7 @@
     if (n.ink === 'arrow') { x = at.rect.left + n.points[0][0] - 10; y = at.rect.top + n.points[0][1] - 10; }
     else if (at.line) { x = at.line.right - 4; y = at.line.top - 9; }
     else { x = at.rect.right - 10; y = at.rect.top - 10; }
-    return { x: Math.min(Math.max(x, 2), innerWidth - 21), y: Math.min(Math.max(y, 2), innerHeight - 22) };
+    return { x: Math.min(Math.max(x, 2), viewWidth() - 21), y: Math.min(Math.max(y, 2), innerHeight - 22) };
   }
 
   function elementAt(x, y) {
@@ -1040,7 +1042,7 @@
     else if (pill) anchor = pill.getBoundingClientRect();
     else return;
     const w = card.el.offsetWidth, h = card.el.offsetHeight;
-    const x = Math.min(Math.max(anchor.left + anchor.width / 2 - 16, 4), innerWidth - w - 4);
+    const x = Math.min(Math.max(anchor.left + anchor.width / 2 - 16, 4), viewWidth() - w - 4);
     let y = anchor.top - h - 2;
     if (y < 4) y = anchor.bottom + 2;
     place(card.el, x, Math.max(view.top, Math.min(y, view.bottom - h)));
@@ -1053,6 +1055,7 @@
     const top = (window.visualViewport?.offsetTop || 0) + 4;
     const height = (window.visualViewport?.height || innerHeight) - 8;
     el.style.maxHeight = height + 'px';
+    el.style.maxWidth = viewWidth() - 8 + 'px';
     el.style.setProperty('--context', Math.max(20, (height - 116) / 2) + 'px');
     return { top, bottom: top + height };
   }
@@ -1125,7 +1128,7 @@
     grow(input);
     const w = el.offsetWidth, h = el.offsetHeight;
     const y = above ? spot.top - h - 6 : spot.bottom + 6;
-    place(el, Math.max(4, Math.min(spot.left, innerWidth - w - 4)), Math.max(view.top, Math.min(y, view.bottom - h)));
+    place(el, Math.max(4, Math.min(spot.left, viewWidth() - w - 4)), Math.max(view.top, Math.min(y, view.bottom - h)));
   }
 
   function closeField() {
@@ -1193,7 +1196,7 @@
   // The part of the window an element's text shows in: the window, less what its scrolling or
   // clipping ancestors cut off.
   function viewOf(el) {
-    const v = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    const v = { left: 0, top: 0, right: viewWidth(), bottom: innerHeight };
     let position = 'static';
     for (let e = el; e && e !== document.body && e !== document.documentElement && position !== 'fixed'; e = e.parentElement) {
       const c = getComputedStyle(e);
@@ -1232,7 +1235,7 @@
     const w = add.offsetWidth, h = add.offsetHeight;
     let y = at.top - h - 6;
     if (y < 4) y = Math.min(at.bottom + 6, innerHeight - h - 4);
-    place(add, Math.min(Math.max((at.left + at.right - w) / 2, 4), innerWidth - w - 4), y);
+    place(add, Math.min(Math.max((at.left + at.right - w) / 2, 4), viewWidth() - w - 4), y);
   }
 
   document.addEventListener('selectionchange', () => { selectedOn = location.pathname; schedule(); });
