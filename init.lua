@@ -19,18 +19,42 @@ local function quote(s) return "'" .. s:gsub("'", "'\\''") .. "'" end
 
 local function last_line(s) return s:match("([^\n]+)%s*$") or "" end
 
--- plugin.mjs does the work. It answers with a message, or with a list: the pick goes in its next run.
-local function run(name, ctx)
-  if ctx.server then return say(ctx, "This tab runs on another Mac. Run this from a Rex window on that Mac.") end
-  if not ctx.block_id then return say(ctx, "Focus your agent's tab first.") end
-  local command = "exec node " .. quote(here .. "plugin.mjs") .. " " .. name .. " " .. quote(ctx.block_id)
-  while true do
+-- What a command prints. When the tab is on another Mac it runs there, in a terminal that no window shows:
+-- rex.exec only runs here, and Rex 1.0 has no other way to read what a command printed there.
+local function output(ctx, command)
+  if not ctx.server then
     -- Rex runs actions with a bare PATH. The login shell knows where node is.
     local r, err = rex.exec({ os.getenv("SHELL") or "/bin/zsh", "-ilc", command },
       { timeout = 25, env = { REX_CLIENT = ctx.client_id or false } })
-    local answer = r and rex.json.decode(last_line(r.stdout))
-    if type(answer) ~= "table" then
-      return say(ctx, "Could not run hostnote. " .. (r and (r.stderr:match("%f[%a]%a*Error: [^\n]*") or last_line(r.stderr)) or err or ""))
+    return r and r.stdout, r and r.stderr or err
+  end
+  local b, err = rex.session.new_block{ flavor = "com.superlogical.terminal.shell", options = {
+    command = { "/bin/sh", "-c", '"${SHELL:-/bin/zsh}" -ilc "$1"; echo; echo hostnote-end', "hostnote", command },
+    exit = { on_completion = false }, size = { columns = 400, rows = 100 } } }
+  if not b then return nil, err end
+  local text, ended = ""
+  for _ = 1, 200 do
+    rex.exec({ "/bin/sleep", "0.1" })
+    local r = rex.block.call("com.superlogical.terminal", "format", { block_id = b.block_id, trim = true, unwrap = true })
+    text, ended = ((r and r.content) or ""):gsub("%s*hostnote%-end%s*$", "")
+    if ended > 0 then break end
+  end
+  rex.call("block.close", { session_id = ctx.session_id, block_id = b.block_id })
+  return text, text
+end
+
+-- plugin.mjs does the work. It answers with a message, or with a list: the pick goes in its next run.
+local function run(name, ctx)
+  if not ctx.block_id then return say(ctx, "Focus your agent's tab first.") end
+  local plugin = ctx.server and '"${XDG_CONFIG_HOME:-$HOME/.config}/rex/plugins/hostnote/plugin.mjs"' or quote(here .. "plugin.mjs")
+  local command = "node " .. plugin .. " " .. name .. " " .. quote(ctx.block_id)
+  while true do
+    local text, err = output(ctx, command)
+    local ok, answer = pcall(rex.json.decode, last_line(text or ""))
+    if not ok or type(answer) ~= "table" then
+      err = err or ""
+      return say(ctx, "Could not run hostnote" .. (ctx.server and " on the Mac that has this tab. Is the plugin there too? " or ". ")
+        .. (err:match("%f[%a]%a*Error: [^\n]*") or last_line(err)))
     end
     if not answer.items then return answer.say and say(ctx, answer.say) end
     local pick, why = rex.ui.pick{ title = answer.title, items = answer.items }

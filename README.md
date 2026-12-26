@@ -99,7 +99,7 @@ require("plugins.hostnote").setup()
 
 The page shows in [Terminal Browser](https://github.com/zenbu-labs/terminal-browser) if you have it, else in your usual browser. The first time one of its commands runs, Terminal Browser adds a skill to every coding agent on your Mac and changes a setting in VS Code and Cursor.
 
-Rex must run on the same Mac as the dev server.
+To use it from another Mac, on tabs that live on the one with the dev server, install the plugin on both.
 
 ### Review replies
 
