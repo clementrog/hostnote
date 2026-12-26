@@ -20,4 +20,5 @@ Hostnote is a dependency-free local CLI for reviewing a running web page. It sav
 ## Context agents need
 
 - Keep existing Markdown formats and keyboard controls working
+- `init.lua` and `plugin.mjs` are the optional Rex plugin. It picks the agent's pane on this Mac, never through the web API
 - Test on a real iPhone before claiming iPhone support

@@ -48,7 +48,8 @@ ${body}
 </form></main>
 <script nonce="${nonce}">
   document.querySelector('#leave').onclick = () => {
-    window.close();
+    // Terminal Browser 0.19 stops, with every pane it shows, after a page closes itself (its issue 248).
+    if (!navigator.userAgent.includes('terminal-browser/')) window.close();
     document.querySelector('main').textContent = 'Close this tab to return to the review.';
   };
   document.querySelector('form').onsubmit = () => {
@@ -89,7 +90,7 @@ export async function startHandoff({ agent, notes, hosts, tsName }) {
       pending.set(token, { host, batch: snapshot(rows), expires: Date.now() + 10 * 60_000 });
       const list = rows.map(n => `<li>${escape(n.note)}<small>${escape(n.page)}</small></li>`).join('');
       return page(res, 200, `Send ${rows.length} open note${rows.length === 1 ? '' : 's'} to ${agent.label}?`,
-        `<p>This asks the session that started Hostnote to read .hostnote.md and make the changes.</p>
+        `<p>This asks ${escape(agent.label)} to read .hostnote.md and make the changes.</p>
          <ul>${list}</ul><input type="hidden" name="confirm" value="${token}">`,
         `<button type="submit">Send to ${escape(agent.label)}</button>`);
     }

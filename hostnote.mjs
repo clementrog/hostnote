@@ -193,7 +193,7 @@ export function store(file) {
 
 // ---- The command ----------------------------------------------------------------------------
 
-function projectFolder(port) {
+export function projectFolder(port) {
   try {
     const pid = execFileSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'], { encoding: 'utf8' }).trim().split('\n')[0];
     const out = execFileSync('lsof', ['-a', '-p', pid, '-d', 'cwd', '-Fn'], { encoding: 'utf8' });

@@ -59,6 +59,16 @@ try {
   assert.ok(html.includes('&lt;script&gt;1&lt;/script&gt; &amp; ' + 'long '.repeat(60) + 'end'));
   assert.match(html, /Shorten the intro/);
   assert.doesNotMatch(html, /closed note|removed note|<script>1/);
+  // Cancel and Close close the tab, except in Terminal Browser: that would stop every pane it shows.
+  for (const [userAgent, closes] of [['Chrome/156.0', 1], ['terminal-browser/45.5.0 Chrome/156.0', 0]]) {
+    let closed = 0;
+    const parts = {}, find = (name) => name === '#copy' ? null : parts[name] ??= {};
+    new Function('document', 'window', 'navigator', html.match(/<script nonce[^>]*>([^]*)<\/script>/)[1])(
+      { querySelector: find }, { close: () => closed++ }, { userAgent });
+    parts['#leave'].onclick();
+    assert.equal(closed, closes);
+    assert.equal(parts.main.textContent, 'Close this tab to return to the review.');
+  }
   const token = form(html);
   for (const headers of [{}, { origin: 'null' }, { origin: 'http://127.0.0.1:4000' }, { origin: 'https://' + host }]) {
     assert.equal((await post(token, headers)).status, 403);
