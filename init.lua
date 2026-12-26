@@ -12,7 +12,7 @@ local here = debug.getinfo(1, "S").source:match("^@?(.*/)")
 local function say(ctx, text)
   if ctx.origin == "api" then return { message = text } end
   rex.exec({ "/usr/bin/osascript", "-e", "on run a", "-e", 'display notification (item 1 of a) with title "hostnote"',
-    "-e", "end run", text }, { timeout = 5 })
+    "-e", "end run", "--", text }, { timeout = 5 })   -- "--": text from another Mac is never an option
 end
 
 local function quote(s) return "'" .. s:gsub("'", "'\\''") .. "'" end
