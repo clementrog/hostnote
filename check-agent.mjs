@@ -54,7 +54,12 @@ function command(tool, args) {
       const text = sent.length ? sent[0].slice(6, -6) + (pane.extra || '') : pane.draft || '';
       const wrapped = text.length > 118 ? text.slice(0, 118) + '\n  ' + text.slice(118) : text;
       let data = rule + '\n❯\u00a0' + wrapped + '\n' + rule + '\n  ? for shortcuts';
-      if (name === 'codex') {
+      if (name === 'codex' && pane.framed) {
+        // Codex 0.177.3, at 80 columns and at 56.
+        const [status, hint] = pane.narrow ? ['·\n  master', ''] : ['· master', ' · ? for shortcuts'];
+        data = rule + '\n› ' + (wrapped || 'Ask Codex to do anything') + '\n' + rule + '\n  GPT-6.1-Sol low · Context 1% used · weekly 100% left ' + status +
+          '\n  ' + (wrapped && !pane.menu ? '' : '← for agents' + hint) + '          ⚠ 3 warnings · f2 to view';
+      } else if (name === 'codex') {
         const hints = wrapped ? '' : '← for agents · ? for shortcuts';
         data = '\n› ' + (wrapped || 'Ask Codex to do anything') + '\n\n  GPT-6.3-Astra ' + (pane.offline
           ? 'default · /private/tmp/agent-preview\n  ' + hints
@@ -132,6 +137,34 @@ try {
     assert.deepEqual(sent, [paste, '\r']);
   }
   console.log('ok   terminal fallback requires an idle Codex prompt and one conversation before paste and Return');
+
+  // The Rex plugin picks the pane. Codex then gives no thread ID, and two locks is normal for one conversation.
+  delete process.env.REX_BLOCK;
+  delete process.env.CODEX_THREAD_ID;
+  for (const narrow of [false, true]) {
+    sent.length = 0;
+    pane = { name: 'codex', app: 'codex', multiple: true, framed: true, narrow };
+    const picked = await connectAgent(folder, block);
+    assert.equal((await picked.send()).message, 'Sent to Codex.');
+    assert.deepEqual(sent, [paste, '\r']);
+    sent.length = 0;
+    for (const change of [{ status: 'working' }, { status: 'blocked' }, { pid: 43 }, { block: 'other' }, { draft: 'unfinished' },
+      { menu: true, draft: 'unfinished' }, { screen: '› 1. Trust and continue' }]) {
+      pane = { name: 'codex', app: 'codex', framed: true, narrow, ...change };
+      assert.equal((await picked.send()).ok, false);
+      assert.deepEqual(sent, []);
+    }
+    for (const change of [{ extra: 'new input' }, { after: 'working' }, { menu: true }]) {
+      sent.length = 0;
+      pane = { name: 'codex', app: 'codex', framed: true, narrow, ...change };
+      assert.equal((await picked.send()).ok, false);
+      assert.deepEqual(sent, [paste]);
+    }
+  }
+  assert.equal(await connectAgent(folder), null);
+  process.env.REX_BLOCK = block;
+  process.env.CODEX_THREAD_ID = thread;
+  console.log('ok   a pane the Rex plugin picked: Codex gets the request typed, or nothing when busy or replaced');
 
   sent.length = 0;
   fs.mkdirSync(path.join(dir, 'sessions'));

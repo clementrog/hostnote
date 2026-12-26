@@ -1,4 +1,5 @@
-// The browser never supplies a pane, command or prompt. Bind once to the agent that started us.
+// The browser never supplies a pane, command or prompt. Bind once to the agent that started us,
+// or to the pane the Rex plugin was run from.
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -8,7 +9,7 @@ import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
 const run = async (tool, args) => (await exec(tool, args, { timeout: 3000 })).stdout;
-const rex = (...args) => run('rex', ['--autostart=false', ...args]);
+export const rex = (...args) => run('rex', ['--autostart=false', ...args]);
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const labels = { codex: 'Codex', claude: 'Claude Code', grok: 'Grok', agy: 'agy' };
 
@@ -43,11 +44,29 @@ async function conversation(agent, pid, queue) {
   }
 }
 
-async function inspect(block, queue = false) {
+const caller = (session, block) => async (method, args = {}) =>
+  JSON.parse(await rex('block', 'call', '-s', session, '-b', block, method, JSON.stringify(args)));
+
+// For the Rex plugin: the agent in this pane, else every agent beside it in the same tab.
+export async function agentsNear(block) {
+  const { session_id: session, block: { window_id: tab } } = JSON.parse(await rex('block', 'inspect', block, '--json'));
+  const { blocks } = JSON.parse(await rex('block', 'ls', '-s', session, '--json'));
+  const look = async (id) => {
+    const call = caller(session, id);
+    const { foreground: fg } = await call('process').catch(() => ({}));
+    const agent = fg && agentName(fg);
+    return { block: id, cwd: fg?.cwd, label: labels[agent], title: agent && (await call('title').catch(() => ({}))).title };
+  };
+  const here = await look(block);
+  const others = here.label ? [] : blocks.filter(b => b.window_id === tab && b.block_id !== block);
+  const agents = [here, ...await Promise.all(others.map(b => look(b.block_id)))].filter(a => a.label);
+  return { session, cwd: here.cwd, agents };
+}
+
+async function inspect(block, queue, picked) {
   const { session_id: session, block: pane } = JSON.parse(await rex('block', 'inspect', block, '--json'));
   if (pane.block_id !== block || !session.startsWith('session:') || !uuid.test(session.slice(8))) return null;
-  const target = ['-s', session, '-b', block];
-  const call = async (method, args = {}) => JSON.parse(await rex('block', 'call', ...target, method, JSON.stringify(args)));
+  const call = caller(session, block);
   const [{ foreground: fg }, { records }] = await Promise.all([call('process'), call('program_status')]);
   if (!Number.isSafeInteger(fg?.pid) || fg.pid <= 0) return null;
   const agent = agentName(fg);
@@ -60,7 +79,8 @@ async function inspect(block, queue = false) {
     if (app !== agent && !(agent === 'claude' && app === 'claude-code') &&
         !(agent === 'agy' && app === 'antigravity') && !(agent === 'grok' && app === 'grok-build')) return null;
   } else if (agent === 'claude' || agent === 'codex') return null;
-  const thread = await conversation(agent, fg.pid, queue);
+  // Typing reaches whatever conversation the pane shows. That is the one a picked pane means.
+  const thread = picked ? undefined : await conversation(agent, fg.pid, queue);
   if (thread === null) return null;
   const identity = JSON.stringify([session, pane.owner, fg.pid, fg.user_id, fg.name, fg.path, fg.cwd, app, thread]);
   // Only Codex can queue another turn without typing in the terminal.
@@ -84,13 +104,20 @@ async function promptMatches({ agent, call }, expected) {
     // The marker is in column one. Continuation lines (including a pasted ›) are indented.
     const top = raw.findLastIndex(l => l.startsWith('› '));
     const status = lines.findLastIndex(l => /^GPT-\S+ \S+ · (Context \d+% (used|left)\b|\/)/.test(l));
-    if (top < 0 || status < top + 2 || lines[status - 1] !== '') return false;
+    const framed = /^─{20,}$/.test(lines[top - 1]);
+    if (top < 0 || status < top + 2 || !(framed ? /^─{20,}$/ : /^$/).test(lines[status - 1])) return false;
     const footer = lines.slice(status + 1);
+    if (framed) {
+      // A narrow pane wraps the status line. The hint goes away with the first character typed.
+      const empty = /^← for agents\b/.test(footer.at(-1));
+      if (footer.length > 3 || empty !== !expected) return false;
+      if (!expected) return status === top + 2 && raw[top] === '› Ask Codex to do anything';
+    }
     if (footer[0] === 'Main [default]') footer.shift();
     const hints = /^← for agents · \? for shortcuts(?:\s+⚠ \d+ warnings? · f2 to view)?$/;
     if (!expected) return status === top + 2 && raw[top] === '› Ask Codex to do anything' &&
       footer.length === 1 && hints.test(footer[0]);
-    if (footer.length && (footer.length !== 1 || !/^⚠ \d+ warnings? · f2 to view$/.test(footer[0]))) return false;
+    if (!framed && footer.length && (footer.length !== 1 || !/^⚠ \d+ warnings? · f2 to view$/.test(footer[0]))) return false;
     box = lines.slice(top, status - 1);
   } else if (agent === 'grok') {
     const top = lines.findLastIndex(l => /^╭─{20,}╮$/.test(l));
@@ -122,13 +149,14 @@ async function promptMatches({ agent, call }, expected) {
   return !expected;
 }
 
-export async function connectAgent(folder) {
-  const block = process.env.REX_BLOCK;
+// picked: the agent's block, when the Rex plugin chose it on this Mac.
+export async function connectAgent(folder, picked) {
+  const block = picked ?? process.env.REX_BLOCK;
   if (!block?.startsWith('block:') || !uuid.test(block.slice(6))) return null;
   const file = path.resolve(folder, '.hostnote.md');
   if (!/^[\p{L}\p{M}\p{N} /._@+-]+$/u.test(file)) return null;
   const prompt = `Read my feedbacks and fix. In "${file}", act on each line with no → reply. Append " → done: what changed" or " → ask: question". Never delete a line.`;
-  const start = await inspect(block, true).catch(() => null);
+  const start = await inspect(block, !picked, picked).catch(() => null);
   if (!start) return null;
   const label = labels[start.agent];
   const fail = message => ({ ok: false, message });
@@ -140,10 +168,10 @@ export async function connectAgent(folder) {
       sending = true;
       let attempted = false;
       try {
-        let current = await inspect(block, true);
+        let current = await inspect(block, !picked, picked);
         if (current?.identity !== start.identity) return fail('The original session changed or closed.');
         if (!current.ready) return fail(`${label} is busy or waiting for you.`);
-        if (start.agent === 'codex') {
+        if (start.agent === 'codex' && !picked) {
           // Use the running binary, not a project-local wrapper that may select another account.
           attempted = true;
           try {
@@ -157,7 +185,7 @@ export async function connectAgent(folder) {
                 ![denied, warning + '\n' + denied].includes(error.stderr?.trimEnd())) throw error;
           }
           attempted = false;
-          current = await inspect(block);
+          current = await inspect(block, false);
           if (current?.identity !== start.identity || !current.ready) return fail('Check that the original Codex session is idle.');
         }
         const { modes } = await current.call('modes');
@@ -168,7 +196,7 @@ export async function connectAgent(folder) {
         attempted = true;
         if (!await write('\x1b[200~' + prompt + '\x1b[201~')) throw new Error();
         await sleep(150);
-        const after = await inspect(block);
+        const after = await inspect(block, false, picked);
         if (after?.identity !== start.identity || !after.ready || !await promptMatches(after, prompt) || !await write('\r')) throw new Error();
         return { ok: true, message: 'Sent to ' + label + '.' };
       } catch {

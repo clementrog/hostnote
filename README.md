@@ -78,6 +78,29 @@ Tap **+ Note** (or **+** beside the count), then tap the part of the page you me
 
 Type what you want changed and tap **Save**. The mark and comment share one line in `.hostnote.md`. The agent gets the target, the shape and the window size. While a drawing tool is active, your finger draws instead of scrolling. Tap **Cancel** to go back to browsing.
 
+### In Rex
+
+Rex is a terminal for coding agents. The plugin adds two commands to its command palette.
+
+- **Annotate Localhost…** opens your dev server with notes in a pane beside your agent. With several servers in the project, or none, it shows a list, with the hostnotes already running and their open notes. Closing the pane stops the hostnote it started
+- **Send Notes to Agent** asks the agent in the tab to act on the project's open notes. It works from the browser pane too. With several agents in the tab, it asks which one
+
+Both send to the pane: the request is typed into the conversation it shows, only when the agent is idle and its prompt is empty.
+
+```sh
+git clone https://github.com/clementrog/hostnote ~/.config/rex/plugins/hostnote
+```
+
+Then add this to `~/.config/rex/init.lua` and run `rex config reload`:
+
+```lua
+require("plugins.hostnote").setup()
+```
+
+The page shows in [Terminal Browser](https://github.com/zenbu-labs/terminal-browser) if you have it, else in your usual browser. The first time one of its commands runs, Terminal Browser adds a skill to every coding agent on your Mac and changes a setting in VS Code and Cursor.
+
+Rex must run on the same Mac as the dev server.
+
 ### Review replies
 
 The count at the bottom right covers every page. Click it to see the list. If the words you marked have changed, **Text changed** shows the old quote at the original element. When hostnote can't place the mark reliably, the note stays in the list.
