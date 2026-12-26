@@ -63,9 +63,20 @@ Open the URL it prints instead of your dev server's. Add `--tailnet` to also ser
 | N / ⇧N | Next / previous note. |
 | Escape | Cancel. |
 
-Select some text and an **Add note** button appears above it. Click it or press C. With a touchscreen, tap **+ Note** (or **+** beside the count), choose **Note**, **Layout** or **Add**, then tap the page. Tap **Save** or **Cancel** when you're finished.
+Select some text and an **Add note** button appears above it. Click it or press C.
 
 Click a mark to edit the note. On a touchscreen, tap the mark, then the note text. Return saves. The keys do nothing while you type in a field of the page.
+
+### Mark up a page by touch
+
+Tap **+ Note** (or **+** beside the count), then tap the part of the page you mean. You can also pick a tool first.
+
+- **Circle** an element with a tap, or drag across an area to draw an oval
+- **Arrow** points where you lift your finger
+- **Draw** follows your finger for one stroke, like an underline or a loop
+- **Layout** records the element's position and size. **Add** marks where something should go
+
+Type what you want changed and tap **Save**. The mark and comment share one line in `.hostnote.md`. The agent gets the target, the shape and the window size. While a drawing tool is active, your finger draws instead of scrolling. Tap **Cancel** to go back to browsing.
 
 ### Review replies
 

@@ -27,7 +27,8 @@ const LINE = new RegExp(
   '^- (?<page>\\S+) · (?:' +
     `text ${Q('tText')} in \`(?<tSel>[^\`]*)\`(?:, at (?<offset>\\d+) of (?<length>\\d+))?` + '|' +
     `(?:(?<eFlag>layout) |add (?<place>before|after|in) )?\`(?<eSel>[^\`]*)\` ${Q('eText')}(?: (?<ew>\\d+)×(?<eh>\\d+) at (?<ex>-?\\d+),(?<ey>-?\\d+))?` + '|' +
-    '(?:(?<bFlag>layout|add) )?box (?<bx>-?\\d+),(?<by>-?\\d+) (?<bw>\\d+)×(?<bh>\\d+) in `(?<bSel>[^`]*)`' +
+    '(?:(?<bFlag>layout|add) |(?<ink>circle|arrow|draw) )?box (?<bx>-?\\d+),(?<by>-?\\d+) (?<bw>\\d+)×(?<bh>\\d+) in `(?<bSel>[^`]*)`' +
+    `(?: ${Q('bText')}(?:, from (?<from>\\d+,\\d+) to (?<to>\\d+,\\d+)| <!-- points:(?<points>\\d+,\\d+(?: \\d+,\\d+){1,127}) -->)?)?` +
   ')(?:, window (?<winW>\\d+)×(?<winH>\\d+))? — (?<note>.*) <!-- id:(?<id>[a-z0-9]+) -->(?<tail>\\s*→\\s*(?<reply>.*?))?\\s*$', 'd');
 
 const quote = (s) => '"' + oneLine(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
@@ -37,6 +38,19 @@ const tick = (s) => '`' + oneLine(s).replace(/`/g, '') + '`';
 // The note may hold anything typed; keep it from ending or opening a comment.
 const noteText = (s) => oneLine(s).replace(/-->/g, '-- >').replace(/<!--/g, '< !--');
 
+// Ink points are pixels from the box's top left. Check both new notes and hand-edited lines.
+function validInk(n) {
+  if (n.kind !== 'box' || n.flag || typeof n.selector !== 'string' || !/[^\s`]/.test(n.selector) || typeof n.text !== 'string') return false;
+  if (n.page !== undefined && typeof n.page !== 'string') return false;
+  if (![n.x, n.y].every(Number.isSafeInteger) || ![n.w, n.h, n.winW, n.winH].every((v) => Number.isSafeInteger(v) && v > 0)) return false;
+  if (n.ink === 'circle') return n.points === undefined;
+  if (!['arrow', 'draw'].includes(n.ink) || !Array.isArray(n.points)) return false;
+  const max = n.ink === 'arrow' ? 2 : 128;
+  if (n.points.length < 2 || n.points.length > max) return false;
+  return n.points.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isSafeInteger) &&
+    p[0] >= 0 && p[0] <= n.w && p[1] >= 0 && p[1] <= n.h);
+}
+
 // flag: layout (its size and position too) or add (where); none on a plain note.
 // reply: what the agent wrote after the id comment; none on an open note.
 export function parseLine(line) {
@@ -45,7 +59,16 @@ export function parseLine(line) {
   const n = { id: g.id, page: g.page, note: g.note, reply: g.reply };
   const win = g.winW && { winW: +g.winW, winH: +g.winH };
   if (g.tSel !== undefined) return { ...n, kind: 'text', selector: g.tSel, text: unquote(g.tText), ...(g.offset && { offset: +g.offset, length: +g.length }) };
-  if (g.bSel !== undefined) return { ...n, kind: 'box', flag: g.bFlag, selector: g.bSel, x: +g.bx, y: +g.by, w: +g.bw, h: +g.bh, ...win };
+  if (g.bSel !== undefined) {
+    const box = { ...n, kind: 'box', flag: g.bFlag, selector: g.bSel, x: +g.bx, y: +g.by, w: +g.bw, h: +g.bh, ...win };
+    if (!g.ink) return g.bText === undefined ? box : null;
+    if (g.bText === undefined || (g.from && g.ink !== 'arrow') || (g.points && g.ink !== 'draw')) return null;
+    box.ink = g.ink;
+    box.text = unquote(g.bText);
+    const pairs = g.from ? [g.from, g.to] : g.points?.split(' ');
+    if (pairs) box.points = pairs.map((p) => p.split(',').map(Number));
+    return validInk(box) ? box : null;
+  }
   const size = g.ew && { x: +g.ex, y: +g.ey, w: +g.ew, h: +g.eh };
   return { ...n, kind: 'element', flag: g.place ? 'add' : g.eFlag, place: g.place, selector: g.eSel, text: unquote(g.eText), ...size, ...win };
 }
@@ -55,13 +78,19 @@ export function formatLine(n) {
   const px = (v) => Math.round(v) || 0;
   const selector = tick(n.selector || 'body');
   const at = `${px(n.x)},${px(n.y)}`, size = `${Math.max(1, px(n.w))}×${Math.max(1, px(n.h))}`;
-  const win = n.flag === 'layout' ? `, window ${px(n.winW)}×${px(n.winH)}` : '';
+  const win = n.flag === 'layout' || n.ink ? `, window ${px(n.winW)}×${px(n.winH)}` : '';
   let on;
   if (n.kind === 'text') {
     on = `text ${quote(oneLine(n.text).slice(0, 300))} in ${selector}`;
     if (Number.isInteger(n.offset) && Number.isInteger(n.length)) on += `, at ${n.offset} of ${n.length}`;
-  } else if (n.kind === 'box') on = `${['layout', 'add'].includes(n.flag) ? n.flag + ' ' : ''}box ${at} ${size} in ${selector}${win}`;
-  else {
+  } else if (n.kind === 'box') {
+    const tool = n.ink || (['layout', 'add'].includes(n.flag) && n.flag);
+    on = `${tool ? tool + ' ' : ''}box ${at} ${size} in ${selector}`;
+    if (n.ink) on += ' ' + quote(oneLine(n.text).slice(0, 60));
+    if (n.ink === 'arrow') on += `, from ${n.points[0]} to ${n.points[1]}`;
+    if (n.ink === 'draw') on += ` <!-- points:${n.points.join(' ')} -->`;
+    on += win;
+  } else {
     on = `${selector} ${quote(oneLine(n.text).slice(0, 60))}`;
     if (n.flag === 'layout') on = `layout ${on} ${size} at ${at}${win}`;
     if (n.flag === 'add') on = `add ${['before', 'after'].includes(n.place) ? n.place : 'in'} ${on}`;
@@ -300,6 +329,7 @@ export async function start({ target, listenFrom = target + 1000, folder = proje
       let n;
       try { n = JSON.parse(body); } catch { return json(400, { error: 'bad json' }); }
       if (!noteText(n?.note)) return json(400, { error: 'empty note' });
+      if ((n.ink !== undefined || n.points !== undefined) && (one || !validInk(n))) return json(400, { error: 'bad drawing' });
       return result(one ? notes.edit(one[1], n.note, expected) : notes.add(n));
     }
     if (url.pathname === '/__hostnote/events') {

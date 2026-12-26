@@ -37,6 +37,11 @@
     .line.lit { background: var(--lit); }
     .box { position: fixed; border: 1.5px solid var(--mark); border-radius: 3px; background: var(--fill); pointer-events: none; }
     .box.lit { border-color: var(--lit); }
+    .ink { position: fixed; overflow: visible; pointer-events: none; stroke: var(--lit); stroke-width: 3px; fill: none;
+      stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 1px 1px rgba(0,0,0,.4)); }
+    .ink.lit { stroke-width: 4px; }
+    .ink-pad { position: fixed; inset: 0; z-index: 1; pointer-events: auto; touch-action: none; cursor: crosshair;
+      user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
     .card { position: fixed; z-index: 2; display: flex; flex-direction: column; width: 480px; max-width: calc(100vw - 8px); max-height: calc(100vh - 8px);
       padding: 12px 16px 8px 18px; font-size: 16px; line-height: 24px; background: var(--bg); color: var(--text); border: 1px solid var(--sep); border-radius: 6px;
       box-shadow: 0 4px 16px rgba(0,0,0,.12), 0 1px 3px rgba(0,0,0,.08); pointer-events: auto; }
@@ -71,7 +76,7 @@
     .add path { fill: var(--lit); }
     .add rect { fill: var(--lines); }
     .add span { color: var(--text2); font-size: 11px; }
-    .hint { position: fixed; z-index: 2; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 4px 10px; background: var(--bg); color: var(--text2);
+    .hint { position: fixed; z-index: 2; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); padding: 4px 10px; background: var(--bg); color: var(--text2);
       border: 1px solid var(--sep); border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); white-space: nowrap; pointer-events: none; }
     .hint button { display: inline-flex; margin-left: 8px; pointer-events: auto; }
     .hint b { color: var(--text); font-weight: 600; }
@@ -83,10 +88,15 @@
     .panel { position: fixed; z-index: 3; right: 12px; bottom: var(--above-tools, 44px); display: flex; flex-direction: column; width: 400px; max-width: calc(100vw - 24px); max-height: min(560px, calc(100vh - var(--above-tools, 44px) - 12px));
       overflow: hidden; background: var(--bg); color: var(--text); border: 1px solid var(--sep); border-radius: 8px;
       box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); pointer-events: auto; }
-    .modes { flex-direction: row; width: auto; padding: 4px; }
-    .modes button { display: flex; align-items: center; gap: 7px; padding: 8px 12px; border-radius: 5px; }
-    .modes path { fill: var(--lit); }
-    .modes rect { fill: var(--lines); }
+    .modes { bottom: max(12px, env(safe-area-inset-bottom)); right: max(12px, env(safe-area-inset-right)); width: 366px;
+      padding: 0 8px 8px; border-radius: 16px; }
+    .modes .prompt { display: flex; justify-content: space-between; align-items: center; padding-left: 8px; color: var(--text2); }
+    .modes .cancel { min-height: 44px; padding: 0 8px; color: var(--text); }
+    .modes .choices { display: flex; }
+    .choices button { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center;
+      min-width: 44px; min-height: 52px; gap: 4px; border-radius: 8px; font-size: 12px; }
+    .choices svg { width: 20px; height: 20px; }
+    .choices button[aria-pressed=true] { background: #f7c566; color: #372509; }
     .notice { width: 220px; }
     .list .rows { flex: 1; min-height: 0; padding: 5px; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; }
     .list .row { display: flex; align-items: flex-start; border-radius: 5px; }
@@ -115,7 +125,7 @@
       .list .check:hover, .list .all:hover { background: var(--ok); color: #fff; box-shadow: none; }
     }
     @media (pointer: coarse) {
-      .tools button, .modes button, .add, .card .acts button, .controls button, .hint button, .panel .bar button { min-width: 44px; min-height: 44px; font-size: 14px; justify-content: center; }
+      .tools button, .modes .cancel, .add, .card .acts button, .controls button, .hint button, .panel .bar button { min-width: 44px; min-height: 44px; font-size: 14px; justify-content: center; }
       .tools .pill { font-size: 13px; }
       .tools .new { font-size: 16px; border-radius: 22px; }
       .add span { display: none; }
@@ -140,6 +150,12 @@
     `<path d="M3 9.5V13L7 9.5z"/>${GLYPHS[flag] || GLYPHS.note}</svg>`;
   const icon = (path) => `<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
   const ICONS = {
+    note: icon('M4 1.5h6a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-2.5 2.5H6l-3.5 2.3v-2.6a2.5 2.5 0 0 1-1-2.2V4A2.5 2.5 0 0 1 4 1.5Z M4 5h6M4 7.5h4'),
+    circle: icon('M12.5 7A5.5 5.5 0 1 1 1.5 7a5.5 5.5 0 0 1 11 0Z'),
+    draw: icon('M1.5 8C5-1 9-.5 5 6S3 14 7 9s4-4 3-.5 0 4 3 1'),
+    arrow: icon('M2 12 12 2M4.5 2H12v7.5'),
+    layout: icon('M2 2h10v10H2zM2 5.5h10M6 5.5V12'),
+    add: icon('M7 1.5v11M1.5 7h11'),
     del: icon('M1.5 3.5h11M5 3.5v-2h4v2M2.8 3.5l.6 9h7.2l.6-9M5.6 6v4M8.4 6v4'),
     close: icon('M2 7.5l3.5 3.5L12 3.5'),
     reopen: icon('M2.2 2v3.3h3.3M2.5 5.2A5 5 0 1 1 2 8'),
@@ -309,15 +325,13 @@
   // Where a note is on screen now: { rect, lines and line (text: its line boxes, the last), el },
   // or null.
   function resolve(n) {
-    if (n.kind === 'box') {
-      const el = query(n.selector);
-      if (!el) return null;
-      const r = el.getBoundingClientRect();
-      return { el, rect: new DOMRect(r.left + n.x, r.top + n.y, n.w, n.h) };
-    }
-    if (!anchors.has(n.id)) anchors.set(n.id, find(n));
+    if (!anchors.has(n.id)) anchors.set(n.id, n.kind === 'box' && !n.ink ? query(n.selector) : find(n));
     const found = anchors.get(n.id);
     if (!found) return null;
+    if (n.kind === 'box') {
+      const r = found.getBoundingClientRect();
+      return { el: found, rect: new DOMRect(r.left + n.x, r.top + n.y, n.w, n.h), changed: n.ink && excerpt(found) !== n.text };
+    }
     if (found instanceof Range) {
       const lines = lineRects(found);
       if (!lines.length) return null;
@@ -345,14 +359,15 @@
     if (n.kind === 'text') return findText(el, n) || (stable ? el : null);
     // The selector may now name a sibling: the element must still start with the saved text,
     // or be the only one of its tag that does.
-    if (stable || excerpt(el) === n.text) return el;
+    if (stable || (n.ink && el === document.body) || excerpt(el) === n.text) return el;
     const same = [...document.getElementsByTagName(el.localName)].filter((e) => excerpt(e) === n.text);
     return same.length === 1 ? same[0] : null;
   }
 
   function markSpot(n, at) {
     let x, y;
-    if (at.line) { x = at.line.right - 4; y = at.line.top - 9; }
+    if (n.ink === 'arrow') { x = at.rect.left + n.points[0][0] - 10; y = at.rect.top + n.points[0][1] - 10; }
+    else if (at.line) { x = at.line.right - 4; y = at.line.top - 9; }
     else { x = at.rect.right - 10; y = at.rect.top - 10; }
     return { x: Math.min(Math.max(x, 2), innerWidth - 21), y: Math.min(Math.max(y, 2), innerHeight - 22) };
   }
@@ -360,6 +375,11 @@
   function elementAt(x, y) {
     const el = document.elementsFromPoint(x, y).find((e) => e !== host);
     return !el || el === document.documentElement ? document.body : el;
+  }
+
+  function targetAt(x, y) {
+    const el = elementAt(x, y);
+    return el.closest('button, a[href], [role="button"], [role="link"]') || el;
   }
 
   // ---- State ------------------------------------------------------------------------------
@@ -381,7 +401,8 @@
   let card = null; // { id, el, pinned, shown (the note as drawn), reveal (scroll to it once placed), edit (the textarea while its text is edited) }
   let field = null; // { el, input, pending, anchor, spot, above }
   const saving = () => card?.saving || field?.saving;
-  let pick = null; // 'note', 'layout' or 'add' while picking a place
+  let pick = null; // the selected tool while picking a place
+  let pad = null;
   let gesture = null; // { x, y, dragging }
   let pressing = false; // the mouse is down on the page: a selection may be under way
   let add = null; // the "Add note" button over the selected text
@@ -506,6 +527,10 @@
     for (const n of here) {
       let d = drawn.get(n.id);
       if (!d) { d = makeDrawn(n); drawn.set(n.id, d); }
+      if (d.note && d.note !== n && (n.ink || d.note.ink)) {
+        d.box?.remove();
+        d.box = n.ink ? inkShape(n) : div('box');
+      }
       const at = resolve(n);
       d.at = at;
       d.note = n;
@@ -538,7 +563,7 @@
       if (field.range) drawLines(field.lines, lineRects(field.range), true, dark);
       else {
         const at = resolve(field.pending);
-        if (!field.shape) field.shape = div(field.pending.kind === 'box' ? 'box' : onEdge(field.pending) ? 'insert' : 'outline');
+        if (!field.shape) field.shape = field.pending.ink ? inkShape(field.pending) : div(field.pending.kind === 'box' ? 'box' : onEdge(field.pending) ? 'insert' : 'outline');
         if (at) placeRect(field.shape, at.rect);
         field.shape.style.display = at ? '' : 'none';
         tone(field.shape, dark);
@@ -572,7 +597,7 @@
     d.mark.innerHTML = markSvg(n.flag);
     d.mark.dataset.id = n.id;
     if (n.kind === 'element') d.outline = div(onEdge(n) ? 'insert' : 'outline');
-    if (n.kind === 'box') d.box = div('box');
+    if (n.kind === 'box') d.box = n.ink ? inkShape(n) : div('box');
     if (n.kind === 'text') d.lines = [];
     d.mark.addEventListener('mouseenter', () => { if (field || pick) return; d.hover = true; cancelHide(); if (!card?.pinned) showCard(n.id, false); schedule(); });
     d.mark.addEventListener('mouseleave', () => { d.hover = false; laterHide(); schedule(); });
@@ -594,22 +619,18 @@
   }
 
   const tools = div('tools');
-  const create = button('new', '+ Note', tools, () => {
-    if (modes) return closeModes();
-    hideCard();
-    closeList();
-    modes = div('modes panel');
-    for (const [mode, [label]] of Object.entries(HINTS)) {
-      button('pick-' + mode, markSvg(mode) + label, modes, () => setPick(mode));
-    }
-    create.setAttribute('aria-expanded', 'true');
-    schedule();
-  });
+  const create = button('new', '+ Note', tools, () => setPick('note', true));
   create.setAttribute('aria-label', 'New note');
-  function closeModes() {
-    modes?.remove();
-    modes = null;
-    create.setAttribute('aria-expanded', 'false');
+  function openModes() {
+    modes = div('modes panel');
+    const prompt = div('prompt', modes);
+    prompt.textContent = matchMedia('(pointer: coarse)').matches ? 'Tap the page to leave a note' : 'Click the page or drag a box';
+    button('cancel', 'Cancel', prompt, () => setPick(null));
+    const choices = div('choices', modes);
+    for (const [mode, [label]] of Object.entries(HINTS)) {
+      const b = button('pick-' + mode, ICONS[mode] + label, choices, () => setPick(mode));
+      b.setAttribute('aria-pressed', mode === pick);
+    }
   }
 
   // The count covers every page. Leave a way to make the first note.
@@ -626,7 +647,6 @@
     } else {
       if (!pill) pill = button('pill', '', tools, () => {
         if (list) return closeList();
-        closeModes();
         hideCard();
         openList();
         draw();
@@ -1228,11 +1248,22 @@
     }, true);
   }
 
-  const HINTS = { note: ['Note', 'click an element or drag a box'], layout: ['Layout', 'click an element or drag a box'], add: ['Add', 'click where it goes or drag an area'] };
+  const HINTS = {
+    note: ['Note', 'click an element or drag a box'],
+    circle: ['Circle', 'tap an item or drag an oval'],
+    draw: ['Draw', 'draw a line on the page'],
+    arrow: ['Arrow', 'drag toward the target'],
+    layout: ['Layout', 'click an element or drag a box'],
+    add: ['Add', 'click where it goes or drag an area'],
+  };
 
-  function setPick(mode) {
+  function setPick(mode, choose = false) {
     pick = mode;
-    closeModes();
+    modes?.remove();
+    modes = null;
+    pad?.remove();
+    pad = null;
+    resetGesture();
     closeList();
     hoverOutline?.remove();
     hoverOutline = null;
@@ -1240,9 +1271,12 @@
     hint = null;
     ui.classList.toggle('picking', !!mode);
     if (mode) {
+      hideCard();
       document.documentElement.setAttribute('data-hostnote-pick', '');
+      if (choose) return openModes();
+      if (['circle', 'draw', 'arrow'].includes(mode)) pad = inkPad(mode);
       hint = div('hint');
-      hint.innerHTML = `<b>${HINTS[mode][0]}</b>: ${matchMedia('(pointer: coarse)').matches ? 'tap the page' : HINTS[mode][1]}`;
+      hint.innerHTML = `<b>${HINTS[mode][0]}</b>: ${!pad && matchMedia('(pointer: coarse)').matches ? 'tap the page' : HINTS[mode][1]}`;
       button('cancel', 'Cancel', hint, () => setPick(null));
     } else document.documentElement.removeAttribute('data-hostnote-pick');
     schedule();
@@ -1251,8 +1285,8 @@
   // What a flag adds to a note: a layout note, the window's size.
   const facts = (flag) => (flag === 'layout' ? { flag, winW: innerWidth, winH: innerHeight } : flag === 'add' ? { flag } : {});
 
-  function elementNote(x, y, flag) {
-    const el = elementAt(x, y);
+  function elementNote(x, y, flag, touch) {
+    const el = touch && flag === 'note' ? targetAt(x, y) : elementAt(x, y);
     const pending = { kind: 'element', selector: selectorOf(el), text: excerpt(el), ...facts(flag) };
     if (flag === 'add') pending.place = placeAt(el, x, y);
     if (flag === 'layout') {
@@ -1271,6 +1305,121 @@
     const b = el.getBoundingClientRect();
     const pending = { kind: 'box', selector: selectorOf(el), x: Math.round(r.left - b.left), y: Math.round(r.top - b.top), w: Math.round(r.width), h: Math.round(r.height), ...facts(flag) };
     openField(pending, r, el);
+  }
+
+  // ---- Finger, pen or mouse drawing --------------------------------------------------------
+
+  // A single SVG for the live stroke, the draft and the saved note. Its coordinates are
+  // local to the box, so a scroll only moves the SVG.
+  function inkShape(n, parent = ui) {
+    const make = (tag) => document.createElementNS('http://www.w3.org/2000/svg', tag);
+    const svg = make('svg');
+    svg.classList.add('ink');
+    svg.dataset.ink = n.ink;
+    svg.append(make(n.ink === 'circle' ? 'ellipse' : 'path'));
+    parent.append(svg);
+    paintInk(svg, n);
+    return svg;
+  }
+
+  function paintInk(svg, { ink, points, w, h }) {
+    const shape = svg.firstChild;
+    if (ink === 'circle') {
+      for (const name of ['cx', 'rx']) shape.setAttribute(name, w / 2);
+      for (const name of ['cy', 'ry']) shape.setAttribute(name, h / 2);
+      return;
+    }
+    let d = 'M' + points.join(' ');
+    if (ink === 'arrow') {
+      const [[x, y], [u, v]] = points;
+      const angle = Math.atan2(v - y, u - x), length = Math.min(17, Math.hypot(u - x, v - y) * .45);
+      const wing = (a) => [u - length * Math.cos(a), v - length * Math.sin(a)];
+      d += `M${wing(angle - .52)} L${u},${v} ${wing(angle + .52)}`;
+    }
+    shape.setAttribute('d', d);
+  }
+
+  function inkBox(ink, path) {
+    // Keep both ends even for a long stroke. A vertical or horizontal line still has a box.
+    const points = path.length <= 128 ? path : Array.from({ length: 128 }, (_, i) => path[Math.round(i * (path.length - 1) / 127)]);
+    const xs = points.map(([x]) => x), ys = points.map(([, y]) => y);
+    const left = Math.min(...xs), top = Math.min(...ys);
+    const w = Math.max(1, Math.max(...xs) - left), h = Math.max(1, Math.max(...ys) - top);
+    const box = { ink, w, h };
+    if (ink !== 'circle') box.points = points.map(([x, y]) => [x - left, y - top]);
+    return { box, rect: new DOMRect(left, top, w, h) };
+  }
+
+  function inkPad(ink) {
+    const surface = div('ink-pad');
+    let id, path, preview;
+    const cancel = () => {
+      id = null;
+      preview?.remove();
+      preview = null;
+      if (hint) hint.hidden = false;
+    };
+    const point = (e) => [Math.round(e.clientX), Math.round(e.clientY)];
+    surface.addEventListener('contextmenu', stop);
+    surface.addEventListener('touchstart', stop, { passive: false });
+    surface.addEventListener('pointerdown', (e) => {
+      stop(e);
+      if (id != null || !e.isPrimary || e.button !== 0) return cancel();
+      surface.setPointerCapture(e.pointerId);
+      id = e.pointerId;
+      path = [point(e)];
+      hint.hidden = true;
+    });
+    for (const type of ['pointercancel', 'lostpointercapture']) {
+      surface.addEventListener(type, (e) => { if (id === e.pointerId) cancel(); });
+    }
+    const trace = (e) => {
+      const [x, y] = point(e), [lastX, lastY] = path.at(-1);
+      if (x !== lastX || y !== lastY) {
+        if (ink === 'draw') path.push([x, y]);
+        else path[1] = [x, y];
+      }
+      return inkBox(ink, path);
+    };
+    surface.addEventListener('pointermove', (e) => {
+      if (id !== e.pointerId) return;
+      stop(e);
+      const { box, rect } = trace(e);
+      if (path.length < 2) return;
+      if (!preview) {
+        preview = inkShape(box, surface);
+        tone(preview, isDark(elementAt(...path[0])));
+      } else paintInk(preview, box);
+      placeRect(preview, rect);
+    });
+    surface.addEventListener('pointerup', (e) => {
+      if (id !== e.pointerId) return;
+      stop(e);
+      let { box, rect } = trace(e);
+      const tap = Math.max(box.w, box.h) < 5;
+      if (tap && ink !== 'circle') return cancel();
+      // Aim inside a loop, just above an underline, or at the arrowhead.
+      const underline = ink === 'draw' && box.h < 16 && box.w > box.h * 2;
+      const target = ink === 'arrow' ? path.at(-1)
+        : [rect.left + box.w / 2, rect.top + box.h / 2 - (underline ? 12 : 0)];
+      const el = targetAt(...target);
+      const b = el.getBoundingClientRect();
+      if (tap) {
+        const pad = Math.max(8, Math.round(Math.min(b.width, b.height) / 4));
+        if (b.width >= innerWidth || b.height > innerHeight / 2) {
+          box.w = box.h = 56;
+          rect = new DOMRect(target[0] - 28, target[1] - 28, 56, 56);
+        } else {
+          box.w = Math.round(b.width) + pad * 2;
+          box.h = Math.round(b.height) + pad * 2;
+          rect = new DOMRect(b.left - pad, b.top - pad, box.w, box.h);
+        }
+      }
+      setPick(null);
+      openField({ kind: 'box', ...box, selector: selectorOf(el), text: excerpt(el),
+        x: Math.round(rect.left - b.left), y: Math.round(rect.top - b.top), winW: innerWidth, winH: innerHeight }, rect, el);
+    });
+    return surface;
   }
 
   // ---- Next and Previous ------------------------------------------------------------------
@@ -1320,7 +1469,7 @@
       if (MODES[k] && e.shiftKey) return;
       stop(e);
       if (field) return;
-      if (k === 'n') go(e.shiftKey ? -1 : 1);
+      if (k === 'n') { if (pick) setPick(null); go(e.shiftKey ? -1 : 1); }
       else if (k === 'c' && !pick) addNote();
       else setPick(MODES[k]);
       return;
@@ -1331,7 +1480,6 @@
     const panel = card?.pinned ? card.el : list?.el;
     if (panel && e.key === 'Tab' && !typing(e)) { stop(e); panel.querySelector('.acts button, .bar:not([hidden]) button:not([hidden]), .row .open').focus(); return; }
     if (e.key === 'Escape' && field) { stop(e); closeField(); return; }
-    if (e.key === 'Escape' && modes) { stop(e); closeModes(); return; }
     if (e.key === 'Escape' && list) { stop(e); closeList(); return; }
     if (e.key === 'Escape' && pick) { stop(e); setPick(null); return; }
     if (card?.pinned && !['Shift', 'Alt', 'Meta', 'Control', 'CapsLock'].includes(e.key)) hideCard();
@@ -1345,14 +1493,13 @@
       if (e.pointerType === 'touch') return;
       closeField();
     }
-    closeModes();
     if (card?.pinned) hideCard();
     closeList();
     if (e.button === 0) { pressing = true; schedule(); }
     const alt = e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey;
     if (e.button !== 0 || !(pick || alt)) return;
     e.stopImmediatePropagation();
-    gesture = { x: e.clientX, y: e.clientY, dragging: false };
+    gesture = { id: e.pointerId, x: e.clientX, y: e.clientY, dragging: false };
     swallow = true;
   }, true);
 
@@ -1360,7 +1507,7 @@
     // A release the page never heard of (a context menu took it).
     if (pressing && !e.buttons) { pressing = false; schedule(); }
     if (gesture) {
-      if (e.pointerType === 'touch') return; // let a swipe scroll the page
+      if (e.pointerType === 'touch' || e.pointerId !== gesture.id) return; // let a swipe scroll the page
       e.stopImmediatePropagation();
       const dx = e.clientX - gesture.x, dy = e.clientY - gesture.y;
       if (!gesture.dragging && Math.hypot(dx, dy) > 4) {
@@ -1385,20 +1532,25 @@
 
   addEventListener('pointerup', (e) => {
     if (pressing) { pressing = false; schedule(); }
-    if (!gesture) return;
+    if (!gesture || gesture.id !== e.pointerId) return;
     e.stopImmediatePropagation();
     const g = gesture;
     gesture = null;
     setTimeout(() => { swallow = false; }, 400);
-    dragBox?.remove();
-    dragBox = null;
     const flag = pick;
     setPick(null);
     if (g.dragging && g.rect.width > 2 && g.rect.height > 2) boxNote(g.rect, flag);
-    else elementNote(g.x, g.y, flag);
+    else elementNote(g.x, g.y, flag, e.pointerType === 'touch');
   }, true);
 
-  addEventListener('pointercancel', () => { pressing = false; gesture = null; swallow = false; dragBox?.remove(); dragBox = null; }, true);
+  function resetGesture() {
+    if (gesture) swallow = false;
+    pressing = false;
+    gesture = null;
+    dragBox?.remove();
+    dragBox = null;
+  }
+  addEventListener('pointercancel', resetGesture, true);
 
   // While a gesture runs, the page gets no click (no link followed, no ⌥-click download),
   // no focus change, no text selection and no drag.
@@ -1419,7 +1571,7 @@
   new MutationObserver(() => { anchors.clear(); schedule(); })
     .observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
   setInterval(() => {
-    if (location.pathname !== page) { page = location.pathname; current = null; hideCard(); closeField(); sendApproved(); }
+    if (location.pathname !== page) { page = location.pathname; current = null; setPick(null); hideCard(); closeField(); sendApproved(); }
     schedule();
   }, 250);
 
@@ -1427,7 +1579,7 @@
   // after six of them no request gets through.
   let events = null;
   const listen = () => { events = new EventSource(API + '/events'); events.onopen = events.onmessage = load; load(); };
-  addEventListener('pagehide', () => events.close());
+  addEventListener('pagehide', () => { setPick(null); events.close(); });
   addEventListener('pageshow', (e) => { if (e.persisted) listen(); });
   listen();
 })();

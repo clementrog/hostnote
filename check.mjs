@@ -41,7 +41,7 @@ main { position: relative; height: 900px; background: #f4f4f4; padding: 20px; }
 const seen = {};
 const upstream = http.createServer((req, res) => {
   seen.host = req.headers.host; seen.origin = req.headers.origin; seen.encoding = req.headers['accept-encoding'];
-  if (['/', '/other', '//evil.example/x'].includes(req.url)) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "script-src 'none'" }); return res.end(PAGE); }
+  if (['/', '/other', '/elsewhere', '//evil.example/x'].includes(req.url)) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "script-src 'none'" }); return res.end(PAGE); }
   if (req.url === '/gz') { res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' }); return res.end(zlib.gzipSync(PAGE)); }
   if (req.url === '/app.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'content-encoding': 'gzip' }); return res.end(zlib.gzipSync('console.log(1)')); }
   if (req.url === '/redirect') { res.writeHead(302, { location: `http://localhost:${upPort}/target?a=1` }); return res.end(); }
@@ -267,6 +267,42 @@ const write = (...l) => fs.writeFileSync(file, [...l, ''].join('\n'));
 const A = '- /p · `h1` "One" — first <!-- id:aa11 -->', B = '- /q · box 1,2 3×4 in `main` — second <!-- id:bb22 -->';
 const forgetAll = async () => { for (const n of await get()) await close(n.id); };
 await forgetAll();
+const inkBox = { page: '/', kind: 'box', selector: '#cta', text: 'Buy', x: -8, y: -14, w: 100, h: 44, winW: 390, winH: 844, note: 'move this' };
+const postInk = (fields) => fetch(API, { method: 'POST', body: JSON.stringify({ ...inkBox, ...fields }) });
+await check('a circle, arrow and freehand line keep their target and stroke through a reply and an edit', async () => {
+  for (const [fields, detail] of [
+    [{ ink: 'circle' }, ''],
+    [{ ink: 'arrow', points: [[0, 44], [100, 0]] }, ', from 0,44 to 100,0'],
+    [{ ink: 'draw', points: [[0, 44], [30, 0], [100, 0]] }, ' <!-- points:0,44 30,0 100,0 -->'],
+  ]) {
+    const saved = await (await postInk(fields)).json();
+    const line = `- / · ${fields.ink} box -8,-14 100×44 in \`#cta\` "Buy"${detail}, window 390×844 — move this <!-- id:${saved.id} -->`;
+    assert.deepEqual(lines(), [line]);
+    write(line + ' → ask: where?');
+    const [seen] = await get();
+    assert.equal(seen.reply, 'ask: where?');
+    const res = await fetch(API + '/' + saved.id, { method: 'PATCH', headers: { 'If-Match': seen.etag }, body: JSON.stringify({ note: 'move this up' }) });
+    const edited = await res.json();
+    for (const [k, v] of Object.entries({ ...inkBox, ...fields, note: 'move this up' })) assert.deepEqual(edited[k], v, k);
+    assert.deepEqual(lines(), [line.replace('move this', 'move this up')]);
+    await close(saved.id);
+  }
+});
+await check('ink accepts thin boxes and up to 128 points, rejects bad strokes on input and on disk', async () => {
+  const points = Array.from({ length: 128 }, (_, y) => [0, y]);
+  const line = formatLine({ ...inkBox, id: 'a1', ink: 'draw', points, w: 1, h: 127, text: 'a "quote"' });
+  assert.deepEqual(parseLine(line).points, points);
+  assert.equal(parseLine(line).text, 'a "quote"');
+  for (const bad of ['0,127 0,0', '0,128', '2,0', '0,1.5', '0,1L0,4', '<svg>']) assert.equal(parseLine(line.replace('0,127 -->', bad + ' -->')), null);
+  for (const fields of [
+    { ink: 'path' }, { ink: 'circle', w: 0 }, { ink: 'circle', winH: null }, { ink: 'circle', points: [] },
+    { ink: 'circle', selector: '`' }, { ink: 'circle', page: [] }, { points: [[0, 0], [1, 0]] },
+    { ink: 'arrow' }, { ink: 'arrow', points: [[0, 44], [1, 0], [100, 0]] }, { ink: 'draw', points: [[0, 0]] },
+    { ink: 'draw', points: [[0, 0], [101, 0]] }, { ink: 'draw', points: [[0, 0], ['1', 1]] },
+    { ink: 'draw', points: [[0, 0], [1, 1, 1]] }, { ink: 'draw', h: 128, points: [...points, [0, 128]] },
+  ]) assert.equal((await postInk(fields)).status, 400, JSON.stringify(fields));
+  assert.deepEqual(lines(), []);
+});
 await check('a new note and an edit keep accents and emoji split across request chunks', async () => {
   let url = API;
   for (const method of ['POST', 'PATCH']) {
@@ -1434,52 +1470,140 @@ else {
       await sleep(400);
       assert.equal(await layer(`[...r.querySelectorAll('.mark')].filter(m => m.style.display !== 'none').length`), 1);
     });
-    await check('taps start the first note, Layout and Add. Save can retry, Cancel leaves nothing behind', async () => {
+    const phone = (name, test) => check(name, async () => {
       await seed();
       const size = (height) => send('Emulation.setDeviceMetricsOverride', { width: 390, height, deviceScaleFactor: 2, mobile: false });
       await size(844);
       await send('Emulation.setTouchEmulationEnabled', { enabled: true });
+      const touch = (type, x, y) => send('Input.dispatchTouchEvent', { type, touchPoints: x == null ? [] : [{ x, y }] });
       const tap = async (x, y) => {
-        await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-        await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await touch('touchStart', x, y);
+        await touch('touchEnd');
         await sleep(250);
       };
       const hit = async (selector) => tap(...await centre(`r.querySelector('${selector}')`));
       try {
-        await sleep(400);
-        assert.ok((await boxed('.new')).height >= 44);
-        await shot('first-note.png');
-        for (const mode of ['note', 'layout', 'add']) {
-          await hit('.new');
-          if (mode === 'note') await shot('touch-modes.png');
-          await hit('.modes .pick-' + mode);
-          await tap(80, 650);
-          await send('Input.insertText', { text: 'tap ' + mode });
-          assert.equal(await layer("r.querySelector('.field textarea').value"), 'tap ' + mode);
-          if (mode === 'note') {
-            await size(290);
-            await sleep(250);
-            assert.ok((await boxed('.field .save')).bottom <= 290);
-            await shot('touch-field.png');
-            await js("window.__fetch = window.fetch; window.fetch = (u, o) => o?.method === 'POST' ? Promise.reject() : window.__fetch(u, o)");
-            await hit('.field .save');
-            assert.equal(await layer("r.querySelector('.field textarea').value"), 'tap note');
-            await js('window.fetch = window.__fetch');
-            await size(844);
-            await sleep(250);
-          }
-          await hit('.field .save');
-        }
-        assert.deepEqual(lines().map((l) => parseLine(l).flag || 'note'), ['note', 'layout', 'add']);
-        await hit('.new');
-        await hit('.modes .pick-note');
-        await tap(80, 630);
-        await hit('.field .cancel');
-        assert.equal(lines().length, 3);
+        await send('Page.navigate', { url: base + '/' });
+        await sleep(600);
+        await test({ touch, tap, hit, size });
       } finally {
         await send('Emulation.setTouchEmulationEnabled', { enabled: false });
         await send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 700, deviceScaleFactor: 2, mobile: false });
       }
+    });
+    await phone('taps start the first note, Layout and Add. Save can retry, Cancel leaves nothing behind', async ({ tap, hit, size }) => {
+      assert.ok((await boxed('.new')).height >= 44);
+      await shot('first-note.png');
+      for (const mode of ['note', 'layout', 'add']) {
+        await hit('.new');
+        if (mode === 'note') await shot('touch-modes.png');
+        else await hit('.modes .pick-' + mode);
+        await tap(...await centre("document.querySelector('a')"));
+        await send('Input.insertText', { text: 'tap ' + mode });
+        assert.equal(await layer("r.querySelector('.field textarea').value"), 'tap ' + mode);
+        if (mode === 'note') {
+          await size(290);
+          await sleep(250);
+          assert.ok((await boxed('.field .save')).bottom <= 290);
+          await shot('touch-field.png');
+          await js("window.__fetch = window.fetch; window.fetch = (u, o) => o?.method === 'POST' ? Promise.reject() : window.__fetch(u, o)");
+          await hit('.field .save');
+          assert.equal(await layer("r.querySelector('.field textarea').value"), 'tap note');
+          await js('window.fetch = window.__fetch');
+          await size(844);
+          await sleep(250);
+        }
+        await hit('.field .save');
+      }
+      assert.deepEqual(lines().map((l) => parseLine(l).flag || 'note'), ['note', 'layout', 'add']);
+      assert.equal(parseLine(lines()[0]).text, 'link');
+      await hit('.new');
+      await hit('.modes .pick-note');
+      await tap(80, 630);
+      await hit('.field .cancel');
+      assert.equal(lines().length, 3);
+    });
+    await phone('finger strokes preview, save and reload in place. Undo restores an approved drawing', async ({ touch, hit }) => {
+      const [x, y] = (await centre("document.querySelector('a')")).map(Math.round);
+      const strokes = {
+        circle: [[x - 30, y - 20], [x + 30, y + 20]],
+        draw: [[80, 430], [140, 500], [200, 430], [260, 500]],
+        arrow: [[290, 650], [160, 560]],
+      };
+      for (const [mode, [start, ...moves]] of Object.entries(strokes)) {
+        await hit('.new');
+        await hit('.modes .pick-' + mode);
+        await touch('touchStart', ...start);
+        for (const point of moves) await touch('touchMove', ...point);
+        await sleep(100);
+        const preview = await shown(`.ink[data-ink="${mode}"]`);
+        await touch('touchEnd');
+        assert.ok(preview?.[2] > 0 && preview[3] > 0, mode + ' preview');
+        await send('Input.insertText', { text: 'fix ' + mode });
+        await hit('.field .save');
+      }
+      const saved = lines().map(parseLine);
+      assert.deepEqual(saved.map((n) => [n.ink, n.note]), Object.keys(strokes).map((k) => [k, 'fix ' + k]));
+      assert.deepEqual(saved[1].points, [[0, 0], [60, 70], [120, 0], [180, 70]]);
+      assert.deepEqual(saved[2].points, [[130, 90], [0, 0]]);
+      assert.equal(await js('scrollY'), 0);
+      await send('Page.reload');
+      await sleep(600);
+      const circle = await shown('.ink ellipse');
+      assert.ok(circle?.every((v, i) => Math.abs(v - [x - 30, y - 20, 60, 40][i]) <= 1), 'still around the link');
+      assert.deepEqual(await shown('.ink[data-ink="draw"] path'), [80, 430, 180, 70]);
+      assert.ok(await layer(`r.querySelector('.ink[data-ink="draw"] path').getTotalLength() > 250`), 'the bends survive');
+      assert.ok(await layer(`r.querySelector('.ink[data-ink="arrow"] path').getTotalLength() > 180`), 'the arrowhead survives');
+      await shot('touch-drawings.png');
+      await reply(saved[1].id, DONE);
+      await hit(`.mark[data-id="${saved[1].id}"]`);
+      await hit('.card .close');
+      assert.equal(await shown('.ink[data-ink="draw"]'), null);
+      await hit('.notice button');
+      assert.deepEqual(await shown('.ink[data-ink="draw"] path'), [80, 430, 180, 70]);
+    });
+    await phone('a freehand loop around a link and an underline below it both name the link', async ({ touch, hit }) => {
+      const [x, y] = (await centre("document.querySelector('a')")).map(Math.round);
+      for (const [start, ...moves] of [
+        [[x - 30, y], [x, y - 22], [x + 30, y], [x, y + 22], [x - 30, y]],
+        [[x - 17, y + 15], [x, y + 16], [x + 17, y + 15]],
+      ]) {
+        await hit('.new');
+        await hit('.modes .pick-draw');
+        await touch('touchStart', ...start);
+        for (const point of moves) await touch('touchMove', ...point);
+        await touch('touchEnd');
+        await send('Input.insertText', { text: 'Change this link' });
+        await hit('.field .save');
+      }
+      assert.deepEqual(lines().map(parseLine).map((n) => [n.selector, n.text]), [['a', 'link'], ['a', 'link']]);
+    });
+    await phone('interrupting a stroke discards it. Cancel restores scrolling and link taps', async ({ touch, hit, tap }) => {
+      await hit('.new');
+      await hit('.modes .pick-draw');
+      await touch('touchStart', 90, 600);
+      await touch('touchMove', 130, 500);
+      await touch('touchCancel');
+      assert.equal(await shown('.ink'), null, 'no stray stroke');
+      await hit('.hint .cancel');
+      await touch('touchStart', 90, 600);
+      await touch('touchMove', 90, 490);
+      await touch('touchMove', 90, 380);
+      await sleep(200); // Lift at rest so momentum doesn't move the link between taps.
+      await touch('touchEnd');
+      await sleep(250);
+      assert.ok(await js('scrollY > 0'), 'a swipe scrolls again after Cancel');
+      await js('scrollTo(0, 0)');
+      await hit('.new');
+      await hit('.modes .pick-circle');
+      const link = await centre("document.querySelector('a')");
+      await tap(...link);
+      assert.equal(await js('location.pathname'), '/', 'a tap to circle a link must not follow it');
+      await hit('.field .cancel');
+      assert.equal(lines().length, 0);
+      await tap(...await centre("document.querySelector('a')"));
+      for (let i = 0; i < 20 && await js('location.pathname') === '/'; i++) await sleep(50);
+      assert.equal(await js('location.pathname'), '/elsewhere', 'the link works again after Cancel');
     });
     await check('the layer works against a 0.2.0 server: W and A save plain notes, replies and unknown endpoints break nothing', async () => {
       let kept = [];
