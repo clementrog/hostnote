@@ -38,8 +38,6 @@ function page(res, status, title, body = '', action = '') {
     cursor: pointer; border: 1px solid var(--line); border-radius: 24px }
   button:last-child { background: #f7c566; color: #372509; border-color: transparent }
   button:hover { box-shadow: inset 0 0 0 1px currentColor }
-  kbd { display: inline-block; min-width: 20px; margin: 0 -6px 0 8px; border-radius: 5px; box-shadow: inset 0 0 0 1px; font: 500 13px/20px system-ui; opacity: .65 }
-  @media (hover: none) { kbd { display: none } }
   textarea { box-sizing: border-box; width: 100%; padding: 12px; margin-top: 16px; border-radius: 6px; border: 1px solid var(--line); font: inherit }
 </style>
 <header>hostnote</header>
@@ -54,27 +52,12 @@ ${body}
     if (!navigator.userAgent.includes('terminal-browser/')) window.close();
     document.querySelector('main').textContent = 'Close this tab to return to the review.';
   };
-  const form = document.querySelector('form'), submit = document.querySelector('button[type=submit]');
-  form.onsubmit = () => {
+  document.querySelector('form').onsubmit = () => {
     document.querySelector('#leave').disabled = true;
+    const submit = document.querySelector('button[type=submit]');
     submit.disabled = true;
     submit.textContent = 'Sending…';
   };
-  // Return sends, from half a second after the page comes to the front. The app can open this page
-  // while someone types or holds Return: every key starts the half second again.
-  if (submit) {
-    let ready;
-    const wait = () => { ready = performance.now() + 500; };
-    wait();
-    document.addEventListener('visibilitychange', wait);
-    window.addEventListener('focus', wait);
-    document.addEventListener('keydown', e => {
-      const early = e.repeat || e.timeStamp < ready;
-      wait();
-      if (e.key !== 'Enter' || early || submit.disabled || document.activeElement !== document.body) return;
-      if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) form.requestSubmit(submit);
-    });
-  }
   const button = document.querySelector('#copy');
   if (button) button.onclick = () => {
     document.querySelector('textarea').select();
@@ -109,7 +92,7 @@ export async function startHandoff({ agent, notes, hosts, tsName }) {
       return page(res, 200, `Send ${rows.length} open note${rows.length === 1 ? '' : 's'} to ${agent.label}?`,
         `<p>This asks ${escape(agent.label)} to read .hostnote.md and make the changes.</p>
          <ul>${list}</ul><input type="hidden" name="confirm" value="${token}">`,
-        `<button type="submit" aria-keyshortcuts="Enter">Send to ${escape(agent.label)}<kbd aria-hidden="true">↵</kbd></button>`);
+        `<button type="submit">Send to ${escape(agent.label)}</button>`);
     }
     if (req.method !== 'POST' || req.headers.origin !== 'http://' + host) return page(res, 403, 'Open Send from Hostnote');
     let body = '';

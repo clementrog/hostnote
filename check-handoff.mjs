@@ -59,46 +59,15 @@ try {
   assert.ok(html.includes('&lt;script&gt;1&lt;/script&gt; &amp; ' + 'long '.repeat(60) + 'end'));
   assert.match(html, /Shorten the intro/);
   assert.doesNotMatch(html, /closed note|removed note|<script>1/);
-  // The page's script against a stand-in document, with a clock that the check moves.
-  const open = (userAgent) => {
-    const on = {}, parts = { form: { sent: 0, requestSubmit() { this.sent++; this.onsubmit(); } } };
-    const listen = (type, fn) => { on[type] = fn; };
-    const tab = { parts, closed: 0, now: 0, on };
-    tab.document = { querySelector: (name) => name === '#copy' ? null : parts[name] ??= {}, addEventListener: listen, body: {} };
-    tab.document.activeElement = tab.document.body;
-    tab.key = (at, key = 'Enter', more = {}) => { tab.now = at; on.keydown({ key, timeStamp: at, ...more }); return parts.form.sent; };
-    new Function('document', 'window', 'navigator', 'performance', html.match(/<script nonce[^>]*>([^]*)<\/script>/)[1])(
-      tab.document, { close: () => tab.closed++, addEventListener: listen }, { userAgent }, { now: () => tab.now });
-    return tab;
-  };
   // Cancel and Close close the tab, except in Terminal Browser: that would stop every pane it shows.
   for (const [userAgent, closes] of [['Chrome/156.0', 1], ['terminal-browser/45.5.0 Chrome/156.0', 0]]) {
-    const tab = open(userAgent);
-    tab.parts['#leave'].onclick();
-    assert.equal(tab.closed, closes);
-    assert.equal(tab.parts.main.textContent, 'Close this tab to return to the review.');
-  }
-  // Return sends once, as a fresh press half a second after the page came to the front or the last key.
-  {
-    const tab = open('Chrome/156.0');
-    assert.equal(tab.key(400), 0, 'too early');
-    assert.equal(tab.key(800), 0, 'too early again: the first one started the wait over');
-    for (let at = 1400; at < 3000; at += 90) assert.equal(tab.key(at, 'Enter', { repeat: true }), 0, 'held');
-    for (let at = 3000; at < 5000; at += 90) assert.equal(tab.key(at), 0, 'held, in a terminal that does not say so');
-    assert.equal(tab.key(5700, 'l'), 0);
-    assert.equal(tab.key(5900), 0, 'the end of a word typed for the app');
-    tab.now = 6500;
-    tab.on.visibilitychange();
-    assert.equal(tab.key(6700), 0, 'just come to the front');
-    tab.now = 7300;
-    tab.on.focus();
-    assert.equal(tab.key(7500), 0, 'just focused');
-    assert.equal(tab.key(8100, 'Enter', { metaKey: true }), 0);
-    tab.document.activeElement = tab.parts['#leave'];
-    assert.equal(tab.key(8700), 0, 'Return on Cancel is Cancel');
-    tab.document.activeElement = tab.document.body;
-    assert.equal(tab.key(9300), 1);
-    assert.equal(tab.key(9900), 1, 'once');
+    let closed = 0;
+    const parts = {}, find = (name) => name === '#copy' ? null : parts[name] ??= {};
+    new Function('document', 'window', 'navigator', html.match(/<script nonce[^>]*>([^]*)<\/script>/)[1])(
+      { querySelector: find }, { close: () => closed++ }, { userAgent });
+    parts['#leave'].onclick();
+    assert.equal(closed, closes);
+    assert.equal(parts.main.textContent, 'Close this tab to return to the review.');
   }
   const token = form(html);
   for (const headers of [{}, { origin: 'null' }, { origin: 'http://127.0.0.1:4000' }, { origin: 'https://' + host }]) {

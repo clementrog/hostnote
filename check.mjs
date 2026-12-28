@@ -1245,7 +1245,7 @@ else {
         await sleep(900);
       }
     });
-    await check('Send and S take open notes to the confirmation tab, where only a fresh Return sends, once', async () => {
+    await check('Send and S take open notes to the confirmation tab, which a stray Return does not confirm', async () => {
       const toolbar = () => layer(`(() => { const s = r.querySelector('.send'); return s.offsetWidth ? s.textContent : null; })()`);
       const spy = () => js(`window.__s = []; addEventListener('keydown', (e) => window.__s.push(e.key))`);
       // No session: no button, and S opens the list, where Copy request is.
@@ -1302,38 +1302,24 @@ else {
         await key('KeyS', 's');
         assert.deepEqual(await js('window.__s'), ['s']);
         assert.equal(await layer(`r.querySelector('.list')`), null);
-        // The confirmation page, with real key presses.
+        // The app can open the confirmation page under someone who is typing: Return must do nothing
+        // there until Send itself has the focus.
         await fill(note('a', '/'));
-        const enter = (more = {}) => send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'Enter', key: 'Enter', text: '\r', windowsVirtualKeyCode: 13, ...more });
         await send('Page.navigate', { url: info.url });
-        for (let i = 0; i < 40 && !await js(`document.querySelector('kbd') && document.readyState === 'complete'`); i++) await sleep(10);
-        await enter();
-        for (let i = 0; i < 12; i++) { await sleep(60); await enter({ autoRepeat: true }); }
-        await sleep(700);
-        await enter({ autoRepeat: true });
-        await sleep(200);
-        assert.equal(sent, 0, 'too early, then held');
-        assert.match(await js('document.body.innerText'), /Send 1 open note to Claude Code\?/);
         await sleep(600);
-        await enter();
-        await sleep(400);
+        await typeKey('KeyH', 'h');
+        await sleep(700);
+        await press('Enter', 'Enter', '\r');
+        await sleep(300);
+        assert.equal(sent, 0);
+        assert.match(await js('document.body.innerText'), /Send 1 open note to Claude Code\?/);
+        await key('Tab', 'Tab');
+        await key('Tab', 'Tab');
+        assert.equal(await js('document.activeElement.textContent'), 'Send to Claude Code');
+        await press('Enter', 'Enter', '\r');
+        await sleep(500);
         assert.equal(sent, 1);
         assert.match(await js('document.body.innerText'), /Sent to Claude Code\./);
-        await sleep(600);
-        await enter();
-        await sleep(300);
-        assert.equal(sent, 1, 'once');
-        // Return after Cancel, and on Cancel.
-        await send('Page.navigate', { url: info.url });
-        await sleep(800);
-        await key('Tab', 'Tab');
-        await sleep(700);
-        await enter();
-        await sleep(700);
-        await enter();
-        await sleep(300);
-        assert.equal(await js(`document.querySelector('main')?.textContent`), 'Close this tab to return to the review.');
-        assert.equal(sent, 1);
       } finally {
         await narrow(1000);
         await send('Page.navigate', { url: base + '/' });
