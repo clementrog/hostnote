@@ -62,7 +62,7 @@
     .controls .error { margin-right: auto; font-size: 12px; line-height: 16px; }
     .controls button { padding: 6px 10px; }
     .controls .save { background: var(--sep); }
-    button:focus-visible { outline: 2px solid var(--lit) !important; }
+    button:focus-visible, .send:focus-visible { outline: 2px solid var(--lit) !important; }
     .card .acts svg { display: block; }
     .field { position: fixed; z-index: 2; display: flex; flex-direction: column; width: 480px; max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); padding: 12px 16px; font-size: 16px; line-height: 24px; background: var(--bg); color: var(--text); border: 1px solid var(--sep);
       border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); pointer-events: auto; }
@@ -81,10 +81,11 @@
     .hint button { display: inline-flex; margin-left: 8px; pointer-events: auto; }
     .hint b { color: var(--text); font-weight: 600; }
     .tools { position: fixed; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); max-width: calc(100vw - 24px); display: flex; align-items: center; gap: 5px; }
-    .tools button { padding: 4px 10px; border-radius: 14px; background: var(--bg); color: var(--text); font-size: 12px; pointer-events: auto; text-align: center; }
-    .tools .new { flex: none; font-weight: 600; }
+    .tools button, .tools .send { padding: 4px 10px; border-radius: 14px; background: var(--bg); color: var(--text); font-size: 12px; pointer-events: auto; text-align: center; white-space: nowrap; }
+    .tools .new, .tools .send { flex: none; font-weight: 600; }
+    .tools .send { text-decoration: none; }
     .tools .pill { background: #f7c566; color: #372509; }
-    .tools button:hover { box-shadow: inset 0 0 0 1px currentColor; }
+    .tools button:hover, .tools .send:hover { box-shadow: inset 0 0 0 1px currentColor; }
     .panel { position: fixed; z-index: 3; right: 12px; bottom: var(--above-tools, 44px); display: flex; flex-direction: column; width: 400px; max-width: calc(100vw - 24px); max-height: min(560px, calc(100vh - var(--above-tools, 44px) - 12px));
       overflow: hidden; background: var(--bg); color: var(--text); border: 1px solid var(--sep); border-radius: 8px;
       box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); pointer-events: auto; }
@@ -98,6 +99,13 @@
     .choices svg { width: 20px; height: 20px; }
     .choices button[aria-pressed=true] { background: #f7c566; color: #372509; }
     .notice { width: 220px; }
+    .tip { position: fixed; z-index: 5; display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 8px); padding: 4px 5px 4px 9px; background: var(--bg); color: var(--text);
+      border: 1px solid var(--sep); border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); font-size: 12px; line-height: 16px; white-space: nowrap; pointer-events: none;
+      visibility: hidden; opacity: 0; translate: 0 2px; transition: opacity 100ms ease, translate 100ms ease, visibility 100ms; }
+    .tip.on { visibility: visible; opacity: 1; translate: 0; transition: opacity 140ms cubic-bezier(.23,1,.32,1), translate 140ms cubic-bezier(.23,1,.32,1); }
+    .tip.now { transition: none; }
+    .tip kbd { min-width: 16px; padding: 0 4px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--ring); color: var(--text2); font: inherit; font-size: 11px; text-align: center; }
+    @media (prefers-reduced-motion: reduce) { .tip, .tip.on { translate: 0; transition: none; } }
     .list .rows { flex: 1; min-height: 0; padding: 5px; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; }
     .list .row { display: flex; align-items: flex-start; border-radius: 5px; }
     .list .open { display: flex; flex: 1; align-items: baseline; min-width: 0; padding: 7px 8px; border-radius: 5px; }
@@ -128,6 +136,7 @@
       .tools button, .modes .cancel, .add, .card .acts button, .controls button, .hint button, .panel .bar button { min-width: 44px; min-height: 44px; font-size: 14px; justify-content: center; }
       .tools .pill { font-size: 13px; }
       .tools .new { font-size: 16px; border-radius: 22px; }
+      .tools .send { display: none; }
       .add span { display: none; }
       .mark::after { content: ''; position: absolute; inset: -12px; }
       .list .check { width: 44px; height: 44px; margin: 8px 4px 0; }
@@ -414,6 +423,7 @@
   let pill = null, unplaced = [], modes = null, notice = null;
   let list = null; // every note, open above the pill: { el, head, body, undo, rows (by note id), shown, top (the scroll at the last approval) }
   let current = null; // the note Next/Previous went to last
+  let agent = null; // the session that started hostnote: { label, url (its confirmation page) }
   let page = location.pathname;
 
   // The note to open on the page a row of the list went to.
@@ -428,9 +438,10 @@
 
   async function fetchNotes() {
     try {
-      const res = await fetch(API + '/notes', { cache: 'no-store' });
+      const [res, to] = await Promise.all([fetch(API + '/notes', { cache: 'no-store' }), findAgent()]);
       if (!res.ok) return;
       loaded = await res.json();
+      agent = to;
     } catch { return; }
     anchors.clear();
     show();
@@ -578,6 +589,7 @@
     }
     if (card) { fillCard(); placeCard(); }
     if (hint) tone(hint, pageDark());
+    placeTip();
     drawAdd();
   }
 
@@ -620,19 +632,85 @@
     return b;
   }
 
+  // ---- Tooltips ---------------------------------------------------------------------------
+
+  // One for all the controls: what it does and its key, above the one under the mouse or reached
+  // with Tab. The first waits, the next ones show at once.
+  let tip = null, tipFor = null, tipTimer = 0, tipSeen = -Infinity;
+
+  function tooltip(el, text, key) {
+    el.setAttribute('aria-keyshortcuts', key);
+    const enter = () => {
+      if (tipFor === el) return;
+      hideTip();
+      tipFor = el;
+      const now = performance.now() - tipSeen < 300;
+      const show = () => {
+        tip ??= div('tip');
+        tip.setAttribute('role', 'tooltip');
+        tip.innerHTML = '<span></span><kbd></kbd>';
+        tip.firstChild.textContent = text();
+        tip.lastChild.textContent = key;
+        tip.classList.toggle('now', now);
+        placeTip();
+        tip.classList.add('on');
+        // Terminal Browser says nothing when the mouse leaves its pane: count that as leaving.
+        if (navigator.userAgent.includes('terminal-browser/')) tipTimer = setTimeout(leave, 3000);
+      };
+      if (now) show();
+      else tipTimer = setTimeout(show, 300);
+    };
+    const leave = () => { if (tipFor === el) { hideTip(); tipFor = null; } };
+    // On a move, not on entering: a control that opens under a still mouse says nothing.
+    el.addEventListener('pointermove', (e) => { if (e.pointerType !== 'touch') enter(); });
+    el.addEventListener('pointerleave', leave);
+    el.addEventListener('focus', () => { if (el.matches(':focus-visible')) enter(); });
+    el.addEventListener('blur', leave);
+  }
+
+  // tipFor stays, so that a press hides it until the next visit.
+  function hideTip() {
+    clearTimeout(tipTimer);
+    if (!tip?.classList.contains('on')) return;
+    tipSeen = performance.now();
+    tip.classList.remove('on', 'now');
+  }
+
+  function placeTip() {
+    const at = tipFor?.getBoundingClientRect();
+    if (!at?.width) { hideTip(); tipFor = null; return; } // its control has gone
+    if (!tip) return;
+    // Clear of the whole panel its control is in: over it, it would hide the line at the top.
+    const { top } = (tipFor.closest('.panel') || tipFor).getBoundingClientRect();
+    const w = tip.offsetWidth;
+    tone(tip, pageDark());
+    place(tip, Math.max(4, Math.min(at.left + (at.width - w) / 2, viewWidth() - w - 4)), top - tip.offsetHeight - 6);
+  }
+
   const tools = div('tools');
   const create = button('new', '+ Note', tools, () => setPick('note', true));
   create.setAttribute('aria-label', 'New note');
+  tooltip(create, () => 'New note', 'C');
+  const send = tools.appendChild(sendLink('Send'));
+  send.className = 'send';
+  tooltip(send, () => 'Send back to ' + agent?.label, 'S');
   function openModes() {
     modes = div('modes panel');
     const prompt = div('prompt', modes);
     prompt.textContent = matchMedia('(pointer: coarse)').matches ? 'Tap the page to leave a note' : 'Click the page or drag a box';
     button('cancel', 'Cancel', prompt, () => setPick(null));
     const choices = div('choices', modes);
-    for (const [mode, [label]] of Object.entries(HINTS)) {
+    for (const [mode, [label, how, about = how]] of Object.entries(HINTS)) {
       const b = button('pick-' + mode, ICONS[mode] + label, choices, () => setPick(mode));
       b.setAttribute('aria-pressed', mode === pick);
+      tooltip(b, () => about[0].toUpperCase() + about.slice(1), Object.keys(MODES).find((k) => MODES[k] === mode).toUpperCase());
     }
+  }
+
+  function showList() {
+    hideCard();
+    openList();
+    draw();
   }
 
   // The count covers every page. Leave a way to make the first note.
@@ -647,18 +725,17 @@
       pill = null;
       if (!waiting().length) closeList();
     } else {
-      if (!pill) pill = button('pill', '', tools, () => {
-        if (list) return closeList();
-        hideCard();
-        openList();
-        draw();
-      });
+      if (!pill) send.before(pill = button('pill', '', tools, () => { if (list) closeList(); else showList(); }));
       const labels = { ask: 'question', done: 'done', open: 'open', check: 'to check', removed: 'removed' };
       pill.textContent = Object.entries(labels).map(([state, name]) => {
         const count = notes.filter((n) => stateOf(n) === state).length;
         return count && `${count} ${name}${state === 'ask' && count > 1 ? 's' : ''}`;
       }).filter(Boolean).join(' · ');
     }
+    send.hidden = !agent || !notes.some((n) => stateOf(n) === 'open');
+    if (agent) send.href = agent.url;
+    // One line, in a narrow pane too.
+    if (tools.scrollWidth > tools.clientWidth + 1) pill.textContent = notes.length + ' notes';
     if (!tools.hidden) ui.style.setProperty('--above-tools', (innerHeight - tools.getBoundingClientRect().top + 8) + 'px');
     if (list) drawList();
     const gone = waiting();
@@ -686,25 +763,30 @@
   const REQUEST = 'Read my feedbacks and fix. In .hostnote.md, act on each note with no → reply. Append " → done: what changed" or " → ask: question". Never delete a line.';
 
   // Only a link to a separate confirmation page. The app under review cannot send a prompt.
-  async function offerHandoff(parent) {
+  async function findAgent() {
+    try {
+      const { label, url: page } = await (await fetch(API + '/agent', { cache: 'no-store' })).json();
+      const url = new URL(page);
+      if (label && url.protocol === 'http:' && url.hostname === location.hostname && url.port !== location.port && !url.username && !url.password) return { label, url: url.href };
+    } catch {}
+    return null;
+  }
+
+  function sendLink(text) {
+    const link = document.createElement('a');
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = text;
+    return link;
+  }
+
+  function offerHandoff(parent) {
     const bar = div('bar', parent);
     div('count', bar);
-    try {
-      const res = await fetch(API + '/agent', { cache: 'no-store' });
-      const agent = res.ok && await res.json();
-      if (agent?.label && agent.url) {
-        const url = new URL(agent.url);
-        if (url.protocol === 'http:' && url.hostname === location.hostname && url.port !== location.port && !url.username && !url.password) {
-          const link = document.createElement('a');
-          link.href = url.href;
-          link.target = '_blank';
-          link.rel = 'noopener noreferrer';
-          link.textContent = 'Send to ' + agent.label;
-          bar.append(link);
-          return;
-        }
-      }
-    } catch {}
+    if (agent) {
+      bar.appendChild(sendLink('Send to ' + agent.label)).href = agent.url;
+      return;
+    }
     const request = div('request', parent);
     request.textContent = REQUEST;
     request.hidden = true;
@@ -1251,12 +1333,13 @@
     }, true);
   }
 
+  // Each tool's name, how to use it, and what its tooltip says when that is something else.
   const HINTS = {
     note: ['Note', 'click an element or drag a box'],
-    circle: ['Circle', 'tap an item or drag an oval'],
+    circle: ['Circle', 'tap an item or drag an oval', 'click an item or drag an oval'],
     draw: ['Draw', 'draw a line on the page'],
     arrow: ['Arrow', 'drag toward the target'],
-    layout: ['Layout', 'click an element or drag a box'],
+    layout: ['Layout', 'click an element or drag a box', 'a note with size and position'],
     add: ['Add', 'click where it goes or drag an area'],
   };
 
@@ -1454,26 +1537,32 @@
 
   // ---- Events -----------------------------------------------------------------------------
 
-  // C adds a note, W a layout note, A an addition, N and ⇧N go to the next and previous one, as
+  // One key for each tool, N and ⇧N for the next and previous note, S to send the open ones, as
   // Figma's C for comments: single keys, because macOS and the browser own the ⌘ ones (⌥⌘M hides
   // every window). Not while typing. By letter, for AZERTY; by place on a keyboard of other letters.
-  const MODES = { c: 'note', w: 'layout', a: 'add' };
+  const MODES = { c: 'note', o: 'circle', d: 'draw', l: 'arrow', w: 'layout', a: 'add' };
   const letter = (e) => ((e.key?.length === 1 && e.key > '~' ? e.code?.replace('Key', '') : e.key) || '').toLowerCase();
   const typing = (e) => {
     const t = e.composedPath()[0];
     return t instanceof Element && (t.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== null);
   };
   addEventListener('keydown', (e) => {
+    hideTip();
     const on = e.composedPath()[0];
     if (on === field?.input || on === card?.edit) return;
     if (saving() && e.key !== 'Escape') return;
     const k = letter(e);
-    if (!e.metaKey && !e.altKey && !e.ctrlKey && !e.repeat && (MODES[k] || k === 'n') && !typing(e)) {
-      if (MODES[k] && e.shiftKey) return;
+    const sends = k === 's' && notes.some((n) => stateOf(n) === 'open');
+    if (!e.metaKey && !e.altKey && !e.ctrlKey && !e.repeat && (MODES[k] || k === 'n' || sends) && !typing(e)) {
+      if (k !== 'n' && e.shiftKey) return;
       stop(e);
       if (field) return;
       if (k === 'n') { if (pick) setPick(null); go(e.shiftKey ? -1 : 1); }
-      else if (k === 'c' && !pick) addNote();
+      else if (sends) {
+        if (pick) setPick(null);
+        if (agent) send.click();
+        else if (!list) showList();
+      } else if (k === 'c' && !pick) addNote();
       else setPick(MODES[k]);
       return;
     }
@@ -1491,6 +1580,8 @@
   // A click on a mark or the pill must not replace a draft before its request answers.
   ui.addEventListener('click', (e) => { if (saving()) stop(e); }, true);
   addEventListener('pointerdown', (e) => {
+    hideTip();
+    tipSeen = -Infinity;
     if (ours(e) || saving()) return;
     if (field || card?.edit) {
       if (e.pointerType === 'touch') return;

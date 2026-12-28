@@ -465,7 +465,7 @@ else {
     const layer = (expr) => js(`(() => { const r = document.querySelector('hostnote-layer').shadowRoot; return ${expr}; })()`);
     const ALT = 1, META = 4;
     const key = async (code, k, modifiers = 0) => {
-      const vk = code.startsWith('Key') ? code.charCodeAt(3) : { Enter: 13, Escape: 27, Tab: 9, Space: 32 }[code];
+      const vk = code.startsWith('Key') ? code.charCodeAt(3) : { Enter: 13, Escape: 27, Tab: 9, Space: 32, Shift: 16 }[code];
       await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', code, key: k, windowsVirtualKeyCode: vk, modifiers });
       await send('Input.dispatchKeyEvent', { type: 'keyUp', code, key: k, windowsVirtualKeyCode: vk, modifiers });
     };
@@ -905,23 +905,92 @@ else {
     });
     await check('in pick mode C, W and A switch, Escape leaves; not with ⌘, ⌥, ⌃ or ⇧, nor while typing', async () => {
       await js('getSelection().removeAllRanges()');
-      for (const [code, k, want] of [['KeyW', 'w', 'Layout'], ['KeyA', 'a', 'Add'], ['KeyC', 'c', 'Note'], ['KeyQ', 'a', 'Add']]) { // the last: AZERTY
+      const inkPad = () => layer(`!!r.querySelector('.ink-pad')`);
+      for (const [code, k, want] of [['KeyW', 'w', 'Layout'], ['KeyO', 'o', 'Circle'], ['KeyD', 'd', 'Draw'], ['KeyA', 'a', 'Add'], ['KeyL', 'l', 'Arrow'], ['KeyC', 'c', 'Note'], ['KeyQ', 'a', 'Add']]) { // the last: AZERTY
         await key(code, k);
         assert.ok((await hintText()).startsWith(want + ':'), want);
+        assert.equal(await inkPad(), ['Circle', 'Draw', 'Arrow'].includes(want), want);
+      }
+      for (const [code, k, want] of [['KeyO', 'o', 'Circle'], ['KeyD', 'd', 'Draw'], ['KeyL', 'l', 'Arrow']]) { // from the page, then from the panel
+        await key('Escape', 'Escape');
+        await key(code, k);
+        assert.ok((await hintText()).startsWith(want + ':'), want);
+        await key('Escape', 'Escape');
+        await sleep(50);
+        await click(...await centre(`r.querySelector('.new')`));
+        assert.ok(await layer(`!!r.querySelector('.modes')`));
+        await key(code, k);
+        assert.ok((await hintText()).startsWith(want + ':'), want);
+        assert.equal(await layer(`r.querySelector('.modes')`), null);
       }
       await key('Escape', 'Escape');
       assert.equal(await hintText(), '');
       await js(`window.__keys = []; addEventListener('keydown', window.__onkey = (e) => { window.__keys.push([e.key, e.defaultPrevented]); e.preventDefault(); })`);
-      for (const mod of [ALT, 2, META, 8]) for (const [code, k] of [['KeyW', 'w'], ['KeyA', 'a']]) await key(code, k, mod);
+      const letters = ['w', 'a', 'o', 'd', 'l', 's'];
+      for (const mod of [ALT, 2, META, 8]) for (const k of letters) await key('Key' + k.toUpperCase(), k, mod);
       assert.equal(await hintText(), '');
-      assert.deepEqual(await js('window.__keys'), Array(4).fill([['w', false], ['a', false]]).flat());
+      assert.deepEqual(await js('window.__keys'), Array(4).fill(letters.map((k) => [k, false])).flat());
       await js(`removeEventListener('keydown', window.__onkey)`);
       await js(`(() => { const i = document.createElement('input'); i.id = 'typing'; i.style.cssText = 'position:fixed;left:0;bottom:0'; document.body.append(i); i.focus({ preventScroll: true }); })()`);
-      await typeKey('KeyW', 'w');
-      await typeKey('KeyA', 'a');
-      assert.equal(await js(`document.getElementById('typing').value`), 'wa');
+      for (const k of letters) await typeKey('Key' + k.toUpperCase(), k);
+      assert.equal(await js(`document.getElementById('typing').value`), 'waodls');
       assert.equal(await hintText(), '');
+      assert.equal(await layer(`r.querySelector('.list')`), null);
       await js(`document.getElementById('typing').remove()`);
+    });
+    const narrow = (width) => send('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 2, mobile: false });
+    await check('a tooltip says what each tool does and its key: clear of the panel, inside a 316 px pane, gone on a key, a click or leaving', async () => {
+      const tipText = () => layer(`(() => { const t = r.querySelector('.tip.on'); return t ? [t.querySelector('span').textContent, t.querySelector('kbd').textContent] : null; })()`);
+      const over = async (sel) => { const [x, y] = await centre(`r.querySelector('${sel}')`); await mouse('mouseMoved', x, y); };
+      const away = async () => { await mouse('mouseMoved', 20, 20); await sleep(400); };
+      const above = async (sel) => {
+        const [tip, on] = await layer(`['.tip', '${sel}'].map((s) => { const b = r.querySelector(s).getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; })`);
+        assert.ok(tip[0] >= 0 && tip[2] <= 316 && tip[1] >= 0 && tip[3] <= on[1] && on[1] - tip[3] < 12, JSON.stringify([sel, tip, on]));
+      };
+      await narrow(316);
+      try {
+        await away();
+        await over('.new');
+        await sleep(100);
+        assert.equal(await tipText(), null, 'not at once');
+        await sleep(400);
+        assert.deepEqual(await tipText(), ['New note', 'C']);
+        await above('.new');
+        assert.equal(await layer(`getComputedStyle(r.querySelector('.tip')).pointerEvents`), 'none');
+        await click(...await centre(`r.querySelector('.new')`));
+        await sleep(400);
+        assert.equal(await tipText(), null, 'nothing for the tool that opened under a still mouse');
+        await away();
+        const tools = [['note', 'Click an element or drag a box', 'C'], ['circle', 'Click an item or drag an oval', 'O'], ['draw', 'Draw a line on the page', 'D'],
+          ['arrow', 'Drag toward the target', 'L'], ['layout', 'A note with size and position', 'W'], ['add', 'Click where it goes or drag an area', 'A']];
+        for (const [mode, ...want] of tools) {
+          await over('.pick-' + mode);
+          await sleep(mode === 'note' ? 450 : 30); // the first waits, the next ones do not
+          assert.deepEqual(await tipText(), want);
+          await above('.modes');
+        }
+        await key('Shift', 'Shift');
+        assert.equal(await tipText(), null, 'a key');
+        await over('.pick-note');
+        await sleep(30);
+        assert.deepEqual(await tipText(), tools[0].slice(1));
+        await key('Escape', 'Escape');
+        assert.equal(await tipText(), null);
+        assert.equal(await layer(`r.querySelector('.modes')`), null);
+        await away();
+        await over('.new');
+        await sleep(450);
+        await away();
+        assert.equal(await tipText(), null, 'leaving');
+        await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
+        await over('.new');
+        await sleep(450);
+        assert.deepEqual(await layer(`(() => { const c = getComputedStyle(r.querySelector('.tip.on')); return [c.backgroundColor, c.transitionProperty, c.translate]; })()`), ['rgb(255, 255, 255)', 'none', '0px']);
+      } finally {
+        await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+        await narrow(1000);
+        await away();
+      }
     });
     const pill = () => layer(`r.querySelector('.pill')?.textContent || ''`);
     const markState = (id) => layer(`(() => { const m = r.querySelector('.mark[data-id="${id}"]'); return m && m.style.display !== 'none' ? [m.dataset.state, getComputedStyle(m.querySelector('path')).fill] : null; })()`);
@@ -1171,6 +1240,102 @@ else {
         assert.ok(confirmation.includes('note a') && !confirmation.includes('note b'));
         assert.equal(sent, false);
       } finally {
+        await send('Page.navigate', { url: base + '/' });
+        withAgent.close();
+        await sleep(900);
+      }
+    });
+    await check('Send and S take open notes to the confirmation tab, where only a fresh Return sends, once', async () => {
+      const toolbar = () => layer(`(() => { const s = r.querySelector('.send'); return s.offsetWidth ? s.textContent : null; })()`);
+      const spy = () => js(`window.__s = []; addEventListener('keydown', (e) => window.__s.push(e.key))`);
+      // No session: no button, and S opens the list, where Copy request is.
+      await seed(note('a', '/'));
+      assert.equal(await toolbar(), null);
+      await key('KeyS', 's');
+      assert.equal(await layer(`r.querySelector('.list .copy')?.textContent`), 'Copy request');
+      await key('Escape', 'Escape');
+      let sent = 0;
+      const withAgent = await start({ target: upPort, listenFrom: proxy.port + 1, folder: project, quiet: true,
+        agent: { label: 'Claude Code', async send() { sent++; return { ok: true, message: 'Sent to Claude Code.' }; } } });
+      const tabs = async () => (await (await fetch(`http://127.0.0.1:${debugPort}/json`)).json()).filter((t) => t.type === 'page');
+      try {
+        const url = `http://127.0.0.1:${withAgent.port}`;
+        await send('Page.navigate', { url });
+        await sleep(900);
+        const info = await (await fetch(url + '/__hostnote/agent')).json();
+        const confirmed = async () => {
+          for (let i = 0; i < 40; i++) {
+            const tab = (await tabs()).find((t) => t.url === info.url);
+            if (tab) { await fetch(`http://127.0.0.1:${debugPort}/json/close/${tab.id}`); await send('Page.bringToFront'); await sleep(300); return true; }
+            await sleep(50);
+          }
+          return false;
+        };
+        assert.equal(await toolbar(), 'Send');
+        assert.equal(await layer(`r.querySelector('.tools').lastElementChild.className`), 'send', 'after the count');
+        await click(...await centre(`r.querySelector('.send')`));
+        assert.ok(await confirmed(), 'a click on Send');
+        await key('KeyS', 's');
+        assert.ok(await confirmed(), 'S');
+        await key('KeyO', 'o');
+        await key('KeyS', 's');
+        assert.ok(await confirmed(), 'S with a tool open');
+        assert.equal(await hintText(), '');
+        assert.equal(await layer(`r.querySelector('.list')`), null);
+        // One line in a narrow pane, whatever the count.
+        const many = (n, tail) => Array.from({ length: n }, (_, i) => note(`m${n}x${i}`, '/', tail));
+        await narrow(316);
+        const toolbarBox = () => layer(`(() => { const t = r.querySelector('.tools'), b = t.getBoundingClientRect(); return { left: b.left, right: b.right, over: t.scrollWidth - t.clientWidth, height: r.querySelector('.pill').offsetHeight }; })()`);
+        const fill = async (...l) => { write(...l); await sleep(900); };
+        await fill(note('a', '/'), ...many(1, ' → ask: which?'), ...many(2, DONE));
+        const short = await toolbarBox();
+        assert.equal(await pill(), '1 question · 2 done · 1 open');
+        await fill(...lines(), ...many(11, ' → ask: which?'), ...many(12, DONE), ...many(13, ''), ...many(14, ' → fixed'));
+        const long = await toolbarBox();
+        assert.equal(await pill(), '54 notes');
+        for (const b of [short, long]) assert.ok(b.left >= 0 && b.right <= 316 && b.over === 0 && b.height < 30, JSON.stringify(b));
+        await narrow(1000);
+        // Nothing open: no button, and S is the page's.
+        await fill(...lines().map((l) => l.includes('→') ? l : l + DONE));
+        assert.equal(await toolbar(), null);
+        await spy();
+        await key('KeyS', 's');
+        assert.deepEqual(await js('window.__s'), ['s']);
+        assert.equal(await layer(`r.querySelector('.list')`), null);
+        // The confirmation page, with real key presses.
+        await fill(note('a', '/'));
+        const enter = (more = {}) => send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'Enter', key: 'Enter', text: '\r', windowsVirtualKeyCode: 13, ...more });
+        await send('Page.navigate', { url: info.url });
+        for (let i = 0; i < 40 && !await js(`document.querySelector('kbd') && document.readyState === 'complete'`); i++) await sleep(10);
+        await enter();
+        for (let i = 0; i < 12; i++) { await sleep(60); await enter({ autoRepeat: true }); }
+        await sleep(700);
+        await enter({ autoRepeat: true });
+        await sleep(200);
+        assert.equal(sent, 0, 'too early, then held');
+        assert.match(await js('document.body.innerText'), /Send 1 open note to Claude Code\?/);
+        await sleep(600);
+        await enter();
+        await sleep(400);
+        assert.equal(sent, 1);
+        assert.match(await js('document.body.innerText'), /Sent to Claude Code\./);
+        await sleep(600);
+        await enter();
+        await sleep(300);
+        assert.equal(sent, 1, 'once');
+        // Return after Cancel, and on Cancel.
+        await send('Page.navigate', { url: info.url });
+        await sleep(800);
+        await key('Tab', 'Tab');
+        await sleep(700);
+        await enter();
+        await sleep(700);
+        await enter();
+        await sleep(300);
+        assert.equal(await js(`document.querySelector('main')?.textContent`), 'Close this tab to return to the review.');
+        assert.equal(sent, 1);
+      } finally {
+        await narrow(1000);
         await send('Page.navigate', { url: base + '/' });
         withAgent.close();
         await sleep(900);

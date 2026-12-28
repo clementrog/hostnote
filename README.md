@@ -58,14 +58,18 @@ Open the URL it prints instead of your dev server's. Add `--tailnet` to also ser
 |---|---|
 | C | A note on the selected text. With nothing selected: click an element, or drag a box. |
 | ⌥-click / ⌥-drag | A C note, without pressing C first. |
+| O | Circle something: click it, or drag an oval. |
+| D | Draw a line on the page. |
+| L | An arrow: drag toward the target. |
 | W | A layout note: click an element, or drag a box. The line adds its size and position, and the window's size. |
 | A | Something to add: click the edge it goes on, or drag an area. |
+| S | Send the open notes back to your agent. Return confirms. |
 | N / ⇧N | Next / previous note. |
 | Escape | Cancel. |
 
 Select some text and an **Add note** button appears above it. Click it or press C.
 
-Click a mark to edit the note. On a touchscreen, tap the mark, then the note text. Return saves. The keys do nothing while you type in a field of the page.
+Click a mark to edit the note. On a touchscreen, tap the mark, then the note text. Return saves. The keys do nothing while you type in a field of the page. Hover a tool to see its key.
 
 ### Mark up a page by touch
 
@@ -111,7 +115,7 @@ Use **Answer** on a blue question. Saving puts your request, the question and yo
 
 ### Send open notes to your agent
 
-Ask the session you want to work with to start hostnote. In a Rex pane, hostnote can recognize Codex, Claude Code, Grok and agy. Open the count and choose **Send to Codex** (or the agent shown). A separate tab shows the open notes across all pages. Review them and confirm there. The request asks the original session to read `.hostnote.md`.
+Ask the session you want to work with to start hostnote. In a Rex pane, hostnote can recognize Codex, Claude Code, Grok and agy. Choose **Send** next to the count, or press S. A separate tab shows the open notes across all pages. Review them, then press Return or click **Send to Codex** (or the agent shown). On a phone, open the count to find Send. The request asks the original session to read `.hostnote.md`.
 
 For Codex and Claude Code, hostnote checks the conversation. For Grok and agy, it can only check that the original terminal process is still running. If you switch conversations in that process, restart hostnote from the conversation you want to use.
 
