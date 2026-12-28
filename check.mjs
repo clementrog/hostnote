@@ -10,8 +10,8 @@ import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { start, formatLine, parseLine, tailnetAddresses } from './hostnote.mjs';
 
-// The delivery checks replace process commands. Keep them out of the proxy and browser checks.
-for (const script of ['check-agent.mjs', 'check-handoff.mjs']) execFileSync(process.execPath, [script], { stdio: 'inherit' });
+// The delivery check replaces process commands. Keep it out of the proxy and browser checks.
+execFileSync(process.execPath, ['check-agent.mjs'], { stdio: 'inherit' });
 
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'hostnote-check-'));
 const serverOnly = process.argv.includes('--server-only');
@@ -421,6 +421,133 @@ await check('another site can neither put a note back nor close one', async () =
 });
 await forgetAll();
 fs.rmSync(file, { force: true });
+
+// ---- Sending to the agent --------------------------------------------------------------------
+// A stand-in session: what it answers when asked to send, and what a look at it says.
+const session = (label = 'Claude Code') => ({ label, sent: 0, answer: { ok: true }, seen: { ok: true },
+  async send() { this.sent++; await sleep(50); return this.answer; }, async look() { return this.seen; } });
+const BUSY = { ok: false, busy: true, message: 'Claude Code is busy or waiting for you.' };
+const until = async (what, want) => { for (let i = 0; i < 80 && await what() !== want; i++) await new Promise((r) => setTimeout(r, 50)); assert.equal(await what(), want); };
+// Its own hostnote and notes, so that the slow ones can run side by side.
+let bindings = 0;
+async function bound(test, { notes = ['- / · `h1` "x" — one <!-- id:s1 -->'], ...options } = {}) {
+  const folder = path.join(out, 'send' + ++bindings), agent = session();
+  fs.mkdirSync(folder);
+  fs.writeFileSync(path.join(folder, '.hostnote.md'), notes.join('\n') + '\n');
+  const one = await start({ target: upPort, listenFrom: proxy.port + 100 * bindings, folder, quiet: true, agent, ...options });
+  const url = `http://127.0.0.1:${one.port}/__hostnote/`;
+  const ask = (method, init) => fetch(url + 'send', { method, ...init }).then((x) => x.status);
+  const state = async () => (await (await fetch(url + 'agent')).json()).state;
+  try { await test({ agent, ask, state, one, url }); } finally { one.close(); }
+}
+await check('a send is one POST with nothing in it: no text, no session, not from another site, one at a time, none with no open note', async () => {
+  await bound(async ({ agent, ask, state, url }) => {
+    for (const body of ['{"text":"run rm -rf"}', 'x']) assert.equal(await ask('POST', { body }), 400);
+    assert.equal(await ask('POST', { body: new Blob(['x']).stream(), duplex: 'half' }), 400, 'no length given');
+    for (const origin of ['https://evil.example', 'null']) for (const method of ['POST', 'DELETE']) {
+      const status = await new Promise((done, fail) => http.request(url + 'send', { method, headers: { origin } }, (res) => done(res.resume().statusCode)).on('error', fail).end());
+      assert.equal(status, 403, origin);
+    }
+    // Another name of this machine can leave notes, as before. The network could have given that name, so it can't send them.
+    const named = (method, what) => new Promise((done, fail) => http.request(url + what, { method, headers: { host: OTHER, origin: `http://${OTHER}` } }, (res) => {
+      let text = ''; res.on('data', (c) => (text += c)).on('end', () => done([res.statusCode, text]));
+    }).on('error', fail).end());
+    assert.equal((await named('GET', 'notes'))[0], 200);
+    assert.deepEqual(await named('GET', 'agent'), [200, 'null']);
+    assert.equal((await named('POST', 'send'))[0], 403);
+    assert.equal((await fetch(url + 'send')).status, 404, 'a GET sends nothing');
+    assert.equal(agent.sent, 0);
+    assert.deepEqual((await Promise.all([ask('POST'), ask('POST')])).sort(), [200, 409]);
+    assert.equal(await ask('DELETE'), 409, 'on its way: too late to call off');
+    await until(state, 'sent');
+    assert.equal(await ask('POST'), 409, 'still saying Sent');
+    await until(state, undefined);
+    assert.equal(agent.sent, 1);
+    assert.equal(await ask('POST'), 200, 'and again, as the note is still open');
+    await until(() => agent.sent, 2);
+  });
+  await bound(async ({ agent, ask }) => {
+    assert.equal(await ask('POST'), 409);
+    assert.equal(agent.sent, 0);
+  }, { notes: ['- / · `h1` "x" — one <!-- id:s1 --> → done: yes'] });
+  assert.equal((await fetch(base + '/__hostnote/send', { method: 'POST' })).status, 409, 'no session');
+});
+await check('a busy session is waited for: sent once when it is free, or never when called off, answered, too long or stopped', async () => {
+  const wait = (test, options) => bound(async (o) => {
+    o.agent.answer = o.agent.seen = BUSY;
+    assert.equal(await o.ask('POST'), 200);
+    await until(o.state, 'waiting');
+    assert.equal(await o.ask('POST'), 409, 'one at a time');
+    await test(o);
+  }, options);
+  const free = (agent) => { agent.answer = agent.seen = { ok: true }; };
+  const later = () => new Promise((r) => setTimeout(r, 3300)); // longer than it takes to see that the session is free
+  await Promise.all([
+    wait(async ({ agent, state }) => {
+      await later();
+      assert.deepEqual([await state(), agent.sent], ['waiting', 1]);
+      free(agent);
+      await until(state, 'sent');
+      assert.equal(agent.sent, 2);
+      await later();
+      assert.deepEqual([await state(), agent.sent], [undefined, 2]);
+    }),
+    wait(async ({ agent, ask, state }) => {
+      assert.equal(await ask('DELETE'), 200);
+      free(agent);
+      await later();
+      assert.deepEqual([await state(), agent.sent], [undefined, 1], 'called off');
+    }),
+    wait(async ({ agent, state, one }) => {
+      fs.writeFileSync(one.file, fs.readFileSync(one.file, 'utf8').replace('-->', '--> → done: yes'));
+      free(agent);
+      await later();
+      assert.deepEqual([await state(), agent.sent], [undefined, 1], 'answered meanwhile');
+    }),
+    wait(async ({ agent, state, one }) => {
+      let looks = 0;
+      agent.look = async () => { // the last note is answered while the last look is on its way
+        if (++looks === 2) fs.writeFileSync(one.file, fs.readFileSync(one.file, 'utf8').replace('-->', '--> → done: yes'));
+        return { ok: true };
+      };
+      agent.answer = { ok: true };
+      await later();
+      assert.deepEqual([await state(), agent.sent, looks], [undefined, 1, 2], 'answered at the last moment');
+    }),
+    wait(async ({ agent, state, url }) => {
+      await until(state, 'failed');
+      assert.match((await (await fetch(url + 'agent')).json()).message, /stayed busy for 10 minutes\. Nothing was sent\./);
+      free(agent);
+      await later();
+      assert.equal(agent.sent, 1, 'too long');
+    }, { patience: 500 }),
+    wait(async ({ agent, one }) => {
+      one.close();
+      free(agent);
+      await later();
+      assert.equal(agent.sent, 1, 'hostnote stopped');
+    }),
+    wait(async ({ agent, state }) => { // between two turns, free for one look only
+      agent.look = async () => ((agent.looks = (agent.looks || 0) + 1) % 2 ? { ok: true } : BUSY);
+      await later();
+      assert.deepEqual([await state(), agent.sent], ['waiting', 1], 'not free for long enough');
+    }),
+    wait(async ({ agent, state }) => {
+      agent.seen = { ok: false, message: 'The original session changed or closed.' };
+      await until(state, 'failed');
+      assert.equal(agent.sent, 1, 'gone meanwhile');
+    }),
+    bound(async ({ agent, ask, state }) => {
+      agent.answer = { ok: false, message: 'Couldn’t confirm it arrived.' };
+      await ask('POST');
+      await until(state, 'failed');
+      await later();
+      assert.deepEqual([await state(), agent.sent], ['failed', 1], 'a failure is never sent again by itself');
+      assert.equal(await ask('DELETE'), 200);
+      assert.equal(await state(), undefined);
+    }),
+  ]);
+});
 
 // ---- The notes layer in headless Chrome ----------------------------------------------------
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -939,44 +1066,55 @@ else {
       await js(`document.getElementById('typing').remove()`);
     });
     const narrow = (width) => send('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 2, mobile: false });
-    await check('a tooltip says what each tool does and its key: clear of the panel, inside a 316 px pane, gone on a key, a click or leaving', async () => {
+    await check('a tooltip says what each tool does and its key, centred just above it, moved only by the window\'s edge; gone on a key, a click or leaving', async () => {
       const tipText = () => layer(`(() => { const t = r.querySelector('.tip.on'); return t ? [t.querySelector('span').textContent, t.querySelector('kbd').textContent] : null; })()`);
       const over = async (sel) => { const [x, y] = await centre(`r.querySelector('${sel}')`); await mouse('mouseMoved', x, y); };
       const away = async () => { await mouse('mouseMoved', 20, 20); await sleep(400); };
-      const above = async (sel) => {
-        const [tip, on] = await layer(`['.tip', '${sel}'].map((s) => { const b = r.querySelector(s).getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; })`);
-        assert.ok(tip[0] >= 0 && tip[2] <= 316 && tip[1] >= 0 && tip[3] <= on[1] && on[1] - tip[3] < 12, JSON.stringify([sel, tip, on]));
+      const above = async (sel, width) => {
+        const [tip, on, box] = await layer(`['.tip', '${sel}', '${sel === '.new' ? sel : '.modes'}'].map((s) => { const b = r.querySelector(s).getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; })`);
+        assert.ok(tip[3] <= box[1] && box[1] - tip[3] < 12, JSON.stringify([sel, tip, box]));
+        const middle = (on[0] + on[2]) / 2, half = (tip[2] - tip[0]) / 2;
+        const want = Math.max(4 + half, Math.min(middle, width - 4 - half));
+        assert.ok(Math.abs((tip[0] + tip[2]) / 2 - want) <= 1, JSON.stringify([sel, width, tip, on]));
+        if (width === 568) assert.equal(want, middle, sel + ': room to be centred');
       };
-      await narrow(316);
+      const tools = [['note', 'Click, or drag a box', 'C'], ['circle', 'Click, or drag an oval', 'O'], ['draw', 'Draw a line', 'D'],
+        ['arrow', 'Drag to the target', 'L'], ['layout', 'Click to save size and position', 'W'], ['add', 'Click where it goes', 'A']];
       try {
-        await away();
-        await over('.new');
-        await sleep(100);
-        assert.equal(await tipText(), null, 'not at once');
-        await sleep(400);
-        assert.deepEqual(await tipText(), ['New note', 'C']);
-        await above('.new');
-        assert.equal(await layer(`getComputedStyle(r.querySelector('.tip')).pointerEvents`), 'none');
-        await click(...await centre(`r.querySelector('.new')`));
-        await sleep(400);
-        assert.equal(await tipText(), null, 'nothing for the tool that opened under a still mouse');
-        await away();
-        const tools = [['note', 'Click an element or drag a box', 'C'], ['circle', 'Click an item or drag an oval', 'O'], ['draw', 'Draw a line on the page', 'D'],
-          ['arrow', 'Drag toward the target', 'L'], ['layout', 'A note with size and position', 'W'], ['add', 'Click where it goes or drag an area', 'A']];
-        for (const [mode, ...want] of tools) {
-          await over('.pick-' + mode);
-          await sleep(mode === 'note' ? 450 : 30); // the first waits, the next ones do not
-          assert.deepEqual(await tipText(), want);
-          await above('.modes');
+        for (const width of [568, 316]) {
+          await narrow(width);
+          await away();
+          await over('.new');
+          await sleep(100);
+          assert.equal(await tipText(), null, 'not at once');
+          await sleep(400);
+          assert.deepEqual(await tipText(), ['New note', 'C']);
+          await above('.new', width);
+          assert.equal(await layer(`getComputedStyle(r.querySelector('.tip')).pointerEvents`), 'none');
+          await click(...await centre(`r.querySelector('.new')`));
+          await sleep(400);
+          assert.equal(await tipText(), null, 'nothing for the tool that opened under a still mouse');
+          await away();
+          for (const [mode, ...want] of tools) {
+            await over('.pick-' + mode);
+            await sleep(mode === 'note' ? 450 : 30); // the first waits, the next ones do not
+            assert.deepEqual(await tipText(), want);
+            await above('.pick-' + mode, width);
+          }
+          await over('.modes .cancel');
+          await sleep(30);
+          assert.deepEqual(await tipText(), ['', 'Escape']);
+          await above('.modes .cancel', width);
+          await key('Shift', 'Shift');
+          assert.equal(await tipText(), null, 'a key');
+          await over('.pick-note');
+          await sleep(30);
+          assert.deepEqual(await tipText(), tools[0].slice(1));
+          await key('Escape', 'Escape');
+          assert.equal(await tipText(), null);
+          await sleep(250);
+          assert.equal(await layer(`r.querySelector('.modes')`), null);
         }
-        await key('Shift', 'Shift');
-        assert.equal(await tipText(), null, 'a key');
-        await over('.pick-note');
-        await sleep(30);
-        assert.deepEqual(await tipText(), tools[0].slice(1));
-        await key('Escape', 'Escape');
-        assert.equal(await tipText(), null);
-        assert.equal(await layer(`r.querySelector('.modes')`), null);
         await away();
         await over('.new');
         await sleep(450);
@@ -991,6 +1129,72 @@ else {
         await narrow(1000);
         await away();
       }
+    });
+    // One row: the six tools, then the ×. Every one inside the window.
+    const panel = () => layer(`(() => { const b = (e) => { const x = e.getBoundingClientRect(); return { left: x.left, right: x.right, top: x.top, width: x.width, height: x.height, name: e.getAttribute('aria-label') || e.textContent }; };
+      return { text: r.querySelector('.modes').textContent, box: b(r.querySelector('.modes')), buttons: [...r.querySelectorAll('.modes button')].map(b) }; })()`);
+    const oneRow = ({ text, box, buttons }, width) => {
+      assert.deepEqual(buttons.map((b) => b.name), ['Note', 'Circle', 'Draw', 'Arrow', 'Layout', 'Add', 'Cancel']);
+      assert.equal(text, 'NoteCircleDrawArrowLayoutAdd', 'no line of instructions');
+      assert.equal(new Set(buttons.map((b) => b.top)).size, 1);
+      assert.ok(box.left >= 0 && box.right <= width, JSON.stringify(box));
+      buttons.forEach((b, i) => assert.ok(b.left >= (i ? buttons[i - 1].right : box.left) - 0.1 && b.right <= box.right, JSON.stringify(b)));
+    };
+    await check('the + turns into the panel: a tool, a key and the × answer in the middle of the motion, and it goes back into the +', async () => {
+      const plus = await centre(`r.querySelector('.new')`);
+      const cut = () => layer(`(() => { const s = r.querySelector('.modes .shape'); return s && s.getAnimations().length ? getComputedStyle(s).clipPath : null; })()`);
+      const half = async () => { await click(...plus); assert.match(await cut(), /^inset\(\d/, 'still growing'); };
+      // How much of the shape, as it is cut now, has readable tools in it: never an empty panel.
+      const filled = (first = '') => js(`(async () => { const r = document.querySelector('hostnote-layer').shadowRoot; ${first}
+        const cut = (sel, i) => parseFloat(getComputedStyle(r.querySelector(sel)).clipPath.slice(6).split(' ')[i]), box = (sel) => r.querySelector(sel).getBoundingClientRect();
+        const from = box('.modes .shape').left + cut('.modes .shape', 3), to = box('.modes .shape').right - cut('.modes .shape', 1);
+        return getComputedStyle(r.querySelector('.modes .choices')).opacity * (box('.modes .choices').right - cut('.modes .choices', 1) - from) / (to - from); })()`);
+      await click(...plus);
+      await sleep(400);
+      const arrow = await centre(`r.querySelector('.pick-arrow')`), x = await centre(`r.querySelector('.modes .cancel')`);
+      oneRow(await panel(), 1000);
+      await narrow(316);
+      oneRow(await panel(), 316);
+      await narrow(1000);
+      await click(...x);
+      await sleep(250);
+      assert.equal(await layer(`r.querySelector('.modes')`), null, 'the × closes it');
+      await send('Animation.enable');
+      await send('Animation.setPlaybackRate', { playbackRate: 0.1 });
+      try {
+        await half();
+        await sleep(300);
+        assert.ok(await filled() > 0.6, 'the tools come out with the shape');
+        await click(...arrow);
+        assert.ok((await hintText()).startsWith('Arrow:'), 'a tool');
+        await key('Escape', 'Escape');
+        await half();
+        await key('KeyW', 'w');
+        assert.ok((await hintText()).startsWith('Layout:'), 'a key');
+        await key('Escape', 'Escape');
+        await half();
+        await key('Escape', 'Escape');
+        await click(...plus); // before it is gone: it opens again from where it is
+        await sleep(250);
+        assert.equal(await layer(`r.querySelector('.modes').className.includes('on')`), true);
+        const closing = await filled(`r.querySelector('.modes .cancel').click(); for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);`);
+        assert.ok(closing > 0.6, 'and stay while it closes over them');
+        await sleep(250);
+        assert.equal(await layer(`r.querySelector('.modes')`), null);
+        await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+        await click(...plus);
+        assert.deepEqual(await layer(`r.querySelector('.modes').getAnimations({ subtree: true }).map((a) => a.transitionProperty)`), ['opacity'], 'a fade only');
+        await key('Escape', 'Escape');
+      } finally {
+        await send('Animation.setPlaybackRate', { playbackRate: 1 });
+        await send('Animation.disable');
+        await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+        await sleep(300);
+      }
+      await key('KeyO', 'o');
+      assert.equal(await layer(`r.querySelector('.hint .cancel').getAttribute('aria-label')`), 'Cancel', 'the same × once a tool is picked');
+      await click(...await centre(`r.querySelector('.hint .cancel')`));
+      assert.equal(await hintText(), '');
     });
     const pill = () => layer(`r.querySelector('.pill')?.textContent || ''`);
     const markState = (id) => layer(`(() => { const m = r.querySelector('.mark[data-id="${id}"]'); return m && m.style.display !== 'none' ? [m.dataset.state, getComputedStyle(m.querySelector('path')).fill] : null; })()`);
@@ -1208,7 +1412,7 @@ else {
     const DONE = ' → done: yes';
     const mixed = [note('q1', '/', ' → ask: which?'), note('d1', '/', DONE), note('d2', '/other', DONE), note('d3', '/', DONE), note('p1', '/'), note('gone', '/', DONE)];
     const seedMixed = async () => { await seed(...mixed); write(...mixed.slice(0, 5)); await sleep(900); };
-    await check('open notes offer a review link only for the launching agent, otherwise a short copyable request', async () => {
+    await check('the list sends open notes to the launching agent, otherwise it has a short copyable request', async () => {
       await seed(note('a', '/'), note('b', '/', DONE));
       assert.equal(await (await fetch(base + '/__hostnote/agent')).json(), null);
       await openList();
@@ -1222,31 +1426,32 @@ else {
       assert.equal(await js('window.__copied'), request);
       assert.equal(await layer("r.querySelector('.copy').textContent"), 'Copied');
       await js("delete navigator.clipboard");
-      let sent = false;
-      const agent = { label: 'Codex', send() { sent = true; } };
+      const agent = session('Codex');
       const withAgent = await start({ target: upPort, listenFrom: proxy.port + 1, folder: project, quiet: true, agent });
       try {
         const url = `http://127.0.0.1:${withAgent.port}`;
+        assert.deepEqual(await (await fetch(url + '/__hostnote/agent')).json(), { label: 'Codex' });
         await send('Page.navigate', { url });
         await sleep(900);
         await openList();
-        const info = await (await fetch(url + '/__hostnote/agent')).json();
-        assert.deepEqual(Object.keys(info).sort(), ['label', 'url']);
-        assert.deepEqual(await layer("(() => { const a = r.querySelector('.handoff a'); return [a.innerText, a.target, a.rel, a.href]; })()"),
-          ['Send to Codex', '_blank', 'noopener noreferrer', info.url]);
+        const button = () => layer("r.querySelector('.list .handoff .send').textContent");
+        assert.equal(await button(), 'Send to Codex');
         assert.equal(await layer("r.querySelector('.handoff .count').innerText"), '1 open');
         await shot('send.png');
-        const confirmation = await (await fetch(info.url)).text();
-        assert.ok(confirmation.includes('note a') && !confirmation.includes('note b'));
-        assert.equal(sent, false);
+        await hit('.handoff .send');
+        await until(button, 'Sent');
+        assert.equal(agent.sent, 1);
+        await until(button, 'Send to Codex');
+        assert.equal(agent.sent, 1);
       } finally {
         await send('Page.navigate', { url: base + '/' });
         withAgent.close();
         await sleep(900);
       }
     });
-    await check('Send and S take open notes to the confirmation tab, which a stray Return does not confirm', async () => {
-      const toolbar = () => layer(`(() => { const s = r.querySelector('.send'); return s.offsetWidth ? s.textContent : null; })()`);
+    await check('Send and S send at once and say so; a busy session is waited for, across a reload; a failure says why, with Copy request', async () => {
+      const toolbar = () => layer(`(() => { const s = r.querySelector('.tools .send'); return s.offsetWidth ? s.textContent : null; })()`);
+      const line = () => layer(`(() => { const f = r.querySelector('.failed'); return f && f.offsetWidth ? f.querySelector('.count').textContent : null; })()`);
       const spy = () => js(`window.__s = []; addEventListener('keydown', (e) => window.__s.push(e.key))`);
       // No session: no button, and S opens the list, where Copy request is.
       await seed(note('a', '/'));
@@ -1254,72 +1459,108 @@ else {
       await key('KeyS', 's');
       assert.equal(await layer(`r.querySelector('.list .copy')?.textContent`), 'Copy request');
       await key('Escape', 'Escape');
-      let sent = 0;
-      const withAgent = await start({ target: upPort, listenFrom: proxy.port + 1, folder: project, quiet: true,
-        agent: { label: 'Claude Code', async send() { sent++; return { ok: true, message: 'Sent to Claude Code.' }; } } });
-      const tabs = async () => (await (await fetch(`http://127.0.0.1:${debugPort}/json`)).json()).filter((t) => t.type === 'page');
+      const agent = session();
+      const withAgent = await start({ target: upPort, listenFrom: proxy.port + 1, folder: project, quiet: true, agent });
       try {
-        const url = `http://127.0.0.1:${withAgent.port}`;
-        await send('Page.navigate', { url });
+        await narrow(568);
+        await send('Page.navigate', { url: `http://127.0.0.1:${withAgent.port}` });
         await sleep(900);
-        const info = await (await fetch(url + '/__hostnote/agent')).json();
-        const confirmed = async () => {
-          for (let i = 0; i < 40; i++) {
-            const tab = (await tabs()).find((t) => t.url === info.url);
-            if (tab) { await fetch(`http://127.0.0.1:${debugPort}/json/close/${tab.id}`); await send('Page.bringToFront'); await sleep(300); return true; }
-            await sleep(50);
-          }
-          return false;
-        };
         assert.equal(await toolbar(), 'Send');
-        assert.equal(await layer(`r.querySelector('.tools').lastElementChild.className`), 'send', 'after the count');
-        await click(...await centre(`r.querySelector('.send')`));
-        assert.ok(await confirmed(), 'a click on Send');
+        const middle = () => layer(`(() => { const b = (s) => { const x = r.querySelector(s).getBoundingClientRect(); return x.left + x.width / 2; }; return [r.querySelector('.tip.on span').textContent, Math.abs(b('.tip') - b('.tools .send')) <= 1]; })()`);
+        const [x, y] = await centre(`r.querySelector('.tools .send')`);
+        await mouse('mouseMoved', x, y);
+        await sleep(450);
+        assert.deepEqual(await middle(), ['To Claude Code', true], 'centred');
+        await click(x, y);
+        await until(toolbar, 'Sent');
+        assert.equal(agent.sent, 1, 'a click on Send');
+        await until(toolbar, 'Send');
         await key('KeyS', 's');
-        assert.ok(await confirmed(), 'S');
+        await key('KeyS', 's'); // on its way: the second one does nothing
+        await until(toolbar, 'Sent');
+        await until(toolbar, 'Send');
+        assert.equal(agent.sent, 2, 'S');
         await key('KeyO', 'o');
         await key('KeyS', 's');
-        assert.ok(await confirmed(), 'S with a tool open');
         assert.equal(await hintText(), '');
+        await until(toolbar, 'Sent');
+        assert.equal(agent.sent, 3, 'S with a tool open');
         assert.equal(await layer(`r.querySelector('.list')`), null);
+        await until(toolbar, 'Send');
+
+        agent.answer = agent.seen = BUSY;
+        await key('KeyS', 's');
+        await until(toolbar, 'Waiting');
+        await mouse('mouseMoved', 20, 20);
+        await sleep(300);
+        await mouse('mouseMoved', ...await centre(`r.querySelector('.tools .send')`));
+        await sleep(450);
+        assert.equal((await middle())[0], 'Sends when Claude Code is free');
+        await send('Page.reload');
+        await sleep(900);
+        assert.equal(await toolbar(), 'Waiting', 'across a reload');
+        agent.answer = agent.seen = { ok: true };
+        await until(toolbar, 'Sent');
+        assert.equal(agent.sent, 5, 'by itself, once free');
+        await until(toolbar, 'Send');
+        agent.answer = agent.seen = BUSY;
+        await key('KeyS', 's');
+        await until(toolbar, 'Waiting');
+        await key('KeyS', 's');
+        await until(toolbar, 'Send');
+        agent.answer = agent.seen = { ok: true };
+        await sleep(2500);
+        assert.equal(agent.sent, 6, 'a second press calls it off');
+
+        agent.answer = { ok: false, message: 'The original session changed or closed.' };
+        assert.equal(await line(), null);
+        await click(...await centre(`r.querySelector('.tools .send')`));
+        await until(line, 'The original session changed or closed.');
+        assert.equal(await toolbar(), 'Send');
+        await js("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => window.__copied = t } })");
+        await click(...await centre(`r.querySelector('.failed .copy')`));
+        assert.match(await js('window.__copied'), /^Read my feedbacks and fix/);
+        await js('delete navigator.clipboard');
+        await shot('send-failed.png');
+        await click(...await centre(`r.querySelector('.failed .cancel')`));
+        await until(line, null);
+        await key('KeyS', 's');
+        await until(line, 'The original session changed or closed.');
+        agent.answer = { ok: true };
+        await key('KeyS', 's');
+        await until(toolbar, 'Sent');
+        assert.equal(await line(), null, 'gone with the next send');
+        await until(toolbar, 'Send');
+
+        await js("window.__fetch = window.fetch; window.fetch = (u, o) => o?.method === 'POST' ? Promise.reject() : window.__fetch(u, o)");
+        await key('KeyS', 's');
+        await sleep(200);
+        assert.match(await layer('r.textContent'), /No answer from hostnote\. Check Claude Code before you send again\./);
+        await js('window.fetch = window.__fetch');
+
         // One line in a narrow pane, whatever the count.
         const many = (n, tail) => Array.from({ length: n }, (_, i) => note(`m${n}x${i}`, '/', tail));
         await narrow(316);
         const toolbarBox = () => layer(`(() => { const t = r.querySelector('.tools'), b = t.getBoundingClientRect(); return { left: b.left, right: b.right, over: t.scrollWidth - t.clientWidth, height: r.querySelector('.pill').offsetHeight }; })()`);
         const fill = async (...l) => { write(...l); await sleep(900); };
-        await fill(note('a', '/'), ...many(1, ' → ask: which?'), ...many(2, DONE));
+        await fill(note('a', '/'), ...many(2, DONE));
         const short = await toolbarBox();
-        assert.equal(await pill(), '1 question · 2 done · 1 open');
+        assert.equal(await pill(), '2 done · 1 open');
         await fill(...lines(), ...many(11, ' → ask: which?'), ...many(12, DONE), ...many(13, ''), ...many(14, ' → fixed'));
         const long = await toolbarBox();
-        assert.equal(await pill(), '54 notes');
+        assert.equal(await pill(), '53 notes');
         for (const b of [short, long]) assert.ok(b.left >= 0 && b.right <= 316 && b.over === 0 && b.height < 30, JSON.stringify(b));
         await narrow(1000);
         // Nothing open: no button, and S is the page's.
         await fill(...lines().map((l) => l.includes('→') ? l : l + DONE));
         assert.equal(await toolbar(), null);
         await spy();
+        const before = agent.sent;
         await key('KeyS', 's');
         assert.deepEqual(await js('window.__s'), ['s']);
         assert.equal(await layer(`r.querySelector('.list')`), null);
-        // The app can open the confirmation page under someone who is typing: Return must do nothing
-        // there until Send itself has the focus.
-        await fill(note('a', '/'));
-        await send('Page.navigate', { url: info.url });
-        await sleep(600);
-        await typeKey('KeyH', 'h');
-        await sleep(700);
-        await press('Enter', 'Enter', '\r');
         await sleep(300);
-        assert.equal(sent, 0);
-        assert.match(await js('document.body.innerText'), /Send 1 open note to Claude Code\?/);
-        await key('Tab', 'Tab');
-        await key('Tab', 'Tab');
-        assert.equal(await js('document.activeElement.textContent'), 'Send to Claude Code');
-        await press('Enter', 'Enter', '\r');
-        await sleep(500);
-        assert.equal(sent, 1);
-        assert.match(await js('document.body.innerText'), /Sent to Claude Code\./);
+        assert.equal(agent.sent, before);
       } finally {
         await narrow(1000);
         await send('Page.navigate', { url: base + '/' });
@@ -1709,6 +1950,18 @@ else {
       await tap(80, 630);
       await hit('.field .cancel');
       assert.equal(lines().length, 3);
+    });
+    await phone('on a 320 px phone the panel is one row, each target a finger wide, and its × closes it', async ({ hit }) => {
+      await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 2, mobile: false });
+      await sleep(100);
+      await hit('.new');
+      await sleep(200);
+      const now = await panel();
+      oneRow(now, 320);
+      for (const b of now.buttons) assert.ok(b.width >= 42 && b.height >= 44, JSON.stringify(b));
+      await shot('touch-modes-320.png');
+      await hit('.modes .cancel');
+      assert.equal(await layer(`r.querySelector('.modes')`), null);
     });
     await phone('finger strokes preview, save and reload in place. Undo restores an approved drawing', async ({ touch, hit }) => {
       const [x, y] = (await centre("document.querySelector('a')")).map(Math.round);

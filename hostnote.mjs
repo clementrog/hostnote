@@ -10,9 +10,9 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { connectAgent } from './agent.mjs';
-import { startHandoff } from './handoff.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT_TAG = Buffer.from('<script src="/__hostnote/overlay.js"></script>');
@@ -191,6 +191,63 @@ export function store(file) {
   };
 }
 
+// ---- Sending to the agent ---------------------------------------------------------------------
+
+// One request at a time, to the one session hostnote is bound to. The page can ask for it or call it
+// off, and nothing else: the text and the session are not its to give. A busy session is waited for
+// here, so that a reload of the page keeps the wait.
+function sender({ agent, notes, changed, patience }) {
+  let job = null; // { state: sending, waiting, sent or failed, message }
+  const open = () => notes.list().some((n) => !n.removed && n.reply == null);
+
+  async function run(mine) {
+    const now = (state, message) => { Object.assign(mine, { state, message }); if (job === mine) changed(); };
+    const until = Date.now() + patience;
+    let missed = 0;
+    // Twice free in a row before sending to a session that was busy: between two turns it looks free too.
+    for (let free = 2; ;) {
+      if (free === 2) {
+        now('sending');
+        const sent = await agent.send().catch(() => ({ message: `Couldn’t confirm it arrived. Check ${agent.label} first.` }));
+        if (sent.ok) { now('sent'); await sleep(2000); break; }
+        if (!sent.busy) return now('failed', sent.message);
+        free = 0;
+        now('waiting');
+      }
+      await sleep(1000);
+      if (job !== mine) return;
+      if (Date.now() > until) return now('failed', `${agent.label} stayed busy for 10 minutes. Nothing was sent.`);
+      const seen = await agent.look();
+      if (job !== mine) return;
+      if (!open()) break;
+      free = seen.ok ? free + 1 : 0;
+      missed = seen.ok || seen.busy ? 0 : missed + 1;
+      if (missed === 3) return now('failed', seen.message);
+    }
+    if (job === mine) { job = null; changed(); }
+  }
+
+  return {
+    info() {
+      if (job?.state === 'failed' && !open()) job = null;
+      return { label: agent.label, state: job?.state, message: job?.message };
+    },
+    start() {
+      if ((job && job.state !== 'failed') || !open()) return false;
+      run(job = {});
+      return true;
+    },
+    // A wait, or the line about a failure. What is on its way can't be called off.
+    stop() {
+      if (job?.state !== 'waiting' && job?.state !== 'failed') return false;
+      job = null;
+      changed();
+      return true;
+    },
+    close() { job = null; },
+  };
+}
+
 // ---- The command ----------------------------------------------------------------------------
 
 export function projectFolder(port) {
@@ -209,7 +266,7 @@ const reachable = (port) => new Promise((done) => {
   s.once('error', () => done(false));
 });
 
-export const listen = (server, port, host) => new Promise((done, fail) => {
+const listen = (server, port, host) => new Promise((done, fail) => {
   const onError = (e) => { server.off('listening', onOk); e.code === 'EADDRINUSE' ? done(false) : fail(e); };
   const onOk = () => { server.off('error', onError); done(true); };
   server.once('error', onError).once('listening', onOk).listen(port, host);
@@ -246,6 +303,7 @@ async function magicDNSName(ip) {
 // Only this machine's names (and its MagicDNS name, see start) are served, not a name some
 // site's DNS points at 127.0.0.1.
 const LOCAL_HOST = /^(localhost|[\w-]+\.localhost|[\d.]+|\[[0-9a-f:.]+\]|[\w-]+)(:\d+)?$/i;
+const SURE_HOST = /^(localhost|[\d.]+|\[[0-9a-f:.]+\])(:\d+)?$/i;
 const hostOf = (url) => { try { return new URL(url).host; } catch { return null; } };
 // A request the page itself sends; another site's carries its own Origin.
 const sameOrigin = (req) => !req.headers.origin || hostOf(req.headers.origin) === req.headers.host;
@@ -287,19 +345,22 @@ function decode(body, encoding) {
   }
 }
 
-export async function start({ target, listenFrom = target + 1000, folder = projectFolder(target), quiet = false, tailnet = false, interfaces, agent = null }) {
+export async function start({ target, listenFrom = target + 1000, folder = projectFolder(target), quiet = false, tailnet = false, interfaces, agent = null, patience = 10 * 60_000 }) {
   // With --tailnet, the proxy also listens on this machine's Tailscale addresses, and nowhere else.
   const ts = tailnet ? tailnetAddresses(interfaces) : { v4: [], v6: [] };
   if (tailnet && !ts.v4.length) throw new Error('--tailnet: this machine has no Tailscale address. Is Tailscale connected?');
   const tsName = tailnet ? await magicDNSName(ts.v4[0]) : null;
   const names = new Set(tsName ? [tsName] : []);
-  const knownHost = (host = '') => LOCAL_HOST.test(host) || names.has(host.replace(/:\d+$/, '').toLowerCase());
+  const named = (host) => names.has(host.replace(/:\d+$/, '').toLowerCase());
+  const knownHost = (host = '') => LOCAL_HOST.test(host) || named(host);
+  // Stricter for sending: the network you are on can point any one-word name at 127.0.0.1.
+  const sendsFrom = (host) => SURE_HOST.test(host) || named(host);
 
   const notes = store(path.join(folder, '.hostnote.md'));
   const overlay = path.join(here, 'overlay.js');
   const clients = new Set();
-  let handoff = null;
   const changed = () => { for (const c of clients) c.write('data: change\n\n'); };
+  const sending = agent && sender({ agent, notes, changed, patience });
   notes.sync();
   const onFile = () => { notes.sync(); changed(); };
   fs.watchFile(notes.file, { interval: 250 }, onFile);
@@ -311,7 +372,13 @@ export async function start({ target, listenFrom = target + 1000, folder = proje
       res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
       return res.end(fs.readFileSync(overlay));
     }
-    if (url.pathname === '/__hostnote/agent' && req.method === 'GET') return json(200, handoff?.info(req.headers.host) ?? null);
+    if (url.pathname === '/__hostnote/agent' && req.method === 'GET') return json(200, sendsFrom(req.headers.host) && sending?.info() || null);
+    if (url.pathname === '/__hostnote/send' && ['POST', 'DELETE'].includes(req.method)) {
+      if (!sendsFrom(req.headers.host)) return json(403, { error: 'unknown host' });
+      if (req.headers['transfer-encoding'] || Number(req.headers['content-length'])) return json(400, { error: 'takes no body' });
+      const done = req.method === 'POST' ? sending?.start() : sending?.stop();
+      return json(done ? 200 : 409, sending?.info() ?? null);
+    }
     if (url.pathname === '/__hostnote/notes' && req.method === 'GET') return json(200, notes.list());
     const one = /^\/__hostnote\/notes\/([a-z0-9]+)$/.exec(url.pathname);
     if (one && req.method === 'POST') { notes.putBack(one[1]); changed(); return json(200, { ok: true }); }
@@ -346,7 +413,7 @@ export async function start({ target, listenFrom = target + 1000, folder = proje
   const handle = (req, res) => {
     if (!knownHost(req.headers.host)) { res.writeHead(403); return res.end('hostnote: unknown host'); }
     if (req.url.startsWith('/__hostnote/')) {
-      // Another site in the same browser must not write notes an agent will act on.
+      // Another site in the same browser must not write notes an agent will act on, or send them.
       if (!sameOrigin(req)) { res.writeHead(403); return res.end('hostnote: another site'); }
       return own(req, res).catch((e) => { res.writeHead(500); res.end(String(e)); });
     }
@@ -414,10 +481,6 @@ export async function start({ target, listenFrom = target + 1000, folder = proje
     if (!busy) break;
     for (const s of servers) s.close();
   }
-  if (agent) {
-    const hosts = servers.map((s) => s.address().address);
-    handoff = await startHandoff({ agent, notes, hosts, tsName }).catch(() => null);
-  }
   const tailnetUrl = tailnet ? `http://${tsName || ts.v4[0]}:${port}` : null;
   if (!quiet) {
     console.log(`hostnote: localhost:${target} with notes at http://localhost:${port}`);
@@ -425,7 +488,7 @@ export async function start({ target, listenFrom = target + 1000, folder = proje
     console.log(`notes: ${notes.file}`);
   }
   const close = () => {
-    handoff?.close();
+    sending?.close();
     fs.unwatchFile(notes.file, onFile);
     for (const c of clients) c.end();
     for (const s of servers) { s.closeAllConnections?.(); s.close(); }

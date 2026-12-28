@@ -102,6 +102,7 @@ try {
     pane = { name: 'codex', app: 'codex', ...change };
     const result = await codex.send();
     assert.equal(result.ok, false);
+    assert.equal(result.busy, !!change.status, 'only a busy session is waited for');
     assert.ok(!result.message.includes('private error'));
   }
   assert.deepEqual(sent, []);
@@ -118,20 +119,36 @@ try {
   const queueError = { code: 1, stdout: '', stderr:
     'WARNING: proceeding, even though we could not create PATH aliases: Operation not permitted (os error 1)\n' +
     'Error: failed to start embedded app server: Operation not permitted (os error 1)\n' };
+  const started = () => { pane = { name: 'codex', app: 'codex' }; return connectAgent(folder); };
   for (const change of [{ multiple: true }, { status: 'working' }, { draft: 'unfinished' }, { screen: 'Allow this command?' },
     { queueError: { ...queueError, killed: true } }, { queueError: { ...queueError, stdout: 'possibly queued' } }]) {
+    const codex = await started();
     pane = { name: 'codex', app: 'codex', queueError, ...change };
-    assert.equal((await codex.send()).ok, false);
+    const result = await codex.send();
+    assert.equal(result.ok, false);
+    assert.equal(result.busy, !!(change.status || change.draft || change.screen));
     assert.deepEqual(sent, []);
+    if (!result.busy) continue;
+    // Free again: it is typed, and the queue that was refused is not asked twice.
+    assert.equal((await codex.look()).busy, true);
+    pane = { name: 'codex', app: 'codex', queueError: { ...queueError, killed: true } };
+    assert.equal((await codex.look()).ok, true);
+    assert.deepEqual(sent, [], 'looking types nothing');
+    assert.equal((await codex.send()).ok, true);
+    assert.deepEqual(sent, [paste, '\r']);
+    sent.length = 0;
   }
   for (const change of [{ after: 'working' }, { switched: true }]) {
     sent.length = 0;
+    const codex = await started();
     pane = { name: 'codex', app: 'codex', queueError, ...change };
-    assert.equal((await codex.send()).ok, false);
+    const { ok, busy, message } = await codex.send();
+    assert.deepEqual([ok, busy, message], [false, false, 'Couldn’t confirm it arrived. Check Codex first.']);
     assert.deepEqual(sent, [paste]);
   }
   for (const offline of [false, true]) {
     sent.length = 0;
+    const codex = await started();
     pane = { name: 'codex', app: 'codex', queueError, offline };
     assert.equal((await codex.send()).ok, true);
     assert.deepEqual(sent, [paste, '\r']);
@@ -173,13 +190,15 @@ try {
   pane = { name: 'claude', app: 'claude-code' };
   const claude = await connectAgent(folder);
   claudeSession(block.slice(6));
-  assert.equal((await claude.send()).ok, false);
+  assert.equal((await claude.send()).busy, false);
   claudeSession(thread);
   pane.status = 'working';
-  assert.equal((await claude.send()).ok, false);
+  assert.equal((await claude.send()).busy, true);
   pane.status = 'idle';
   pane.draft = 'unfinished';
-  assert.equal((await claude.send()).ok, false);
+  assert.equal((await claude.send()).busy, true);
+  delete pane.draft;
+  assert.equal((await claude.look()).ok, true);
   assert.deepEqual(sent, []);
   for (const change of [{ after: 'blocked' }, { extra: 'new input' }]) {
     sent.length = 0;

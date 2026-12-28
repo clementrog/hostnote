@@ -15,7 +15,6 @@
   "files": [
     "hostnote.mjs",
     "agent.mjs",
-    "handoff.mjs",
     "overlay.js"
   ],
   "scripts": {

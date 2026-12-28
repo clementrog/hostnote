@@ -62,7 +62,7 @@
     .controls .error { margin-right: auto; font-size: 12px; line-height: 16px; }
     .controls button { padding: 6px 10px; }
     .controls .save { background: var(--sep); }
-    button:focus-visible, .send:focus-visible { outline: 2px solid var(--lit) !important; }
+    button:focus-visible { outline: 2px solid var(--lit) !important; }
     .card .acts svg { display: block; }
     .field { position: fixed; z-index: 2; display: flex; flex-direction: column; width: 480px; max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); padding: 12px 16px; font-size: 16px; line-height: 24px; background: var(--bg); color: var(--text); border: 1px solid var(--sep);
       border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); pointer-events: auto; }
@@ -80,24 +80,48 @@
       border: 1px solid var(--sep); border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); white-space: nowrap; pointer-events: none; }
     .hint button { display: inline-flex; margin-left: 8px; pointer-events: auto; }
     .hint b { color: var(--text); font-weight: 600; }
-    .tools { position: fixed; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); max-width: calc(100vw - 24px); display: flex; align-items: center; gap: 5px; }
-    .tools button, .tools .send { padding: 4px 10px; border-radius: 14px; background: var(--bg); color: var(--text); font-size: 12px; pointer-events: auto; text-align: center; white-space: nowrap; }
+    .hint .cancel svg { rotate: 45deg; }
+    /* Never wider than the panel of tools, which opens over it. */
+    .tools { position: fixed; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); max-width: min(372px, calc(100vw - 24px)); display: flex; align-items: center; gap: 5px; }
+    .tools button { padding: 4px 10px; border-radius: 14px; background: var(--bg); color: var(--text); font-size: 12px; pointer-events: auto; text-align: center; white-space: nowrap; }
     .tools .new, .tools .send { flex: none; font-weight: 600; }
-    .tools .send { text-decoration: none; }
+    .tools .new { display: flex; align-items: center; justify-content: center; gap: 4px; }
+    .tools .new svg { margin: 2px 0; }
+    .tools .send { min-width: 80px; } /* as wide whatever it says */
+    .tools[inert] { visibility: hidden; transition: visibility 0s 120ms; } /* once the panel covers it */
     .tools .pill { background: #f7c566; color: #372509; }
-    .tools button:hover, .tools .send:hover { box-shadow: inset 0 0 0 1px currentColor; }
+    .tools button:hover { box-shadow: inset 0 0 0 1px currentColor; }
     .panel { position: fixed; z-index: 3; right: 12px; bottom: var(--above-tools, 44px); display: flex; flex-direction: column; width: 400px; max-width: calc(100vw - 24px); max-height: min(560px, calc(100vh - var(--above-tools, 44px) - 12px));
       overflow: hidden; background: var(--bg); color: var(--text); border: 1px solid var(--sep); border-radius: 8px;
       box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); pointer-events: auto; }
-    .modes { bottom: max(12px, env(safe-area-inset-bottom)); right: max(12px, env(safe-area-inset-right)); width: 366px;
-      padding: 0 8px 8px; border-radius: 16px; }
-    .modes .prompt { display: flex; justify-content: space-between; align-items: center; padding-left: 8px; color: var(--text2); }
-    .modes .cancel { min-height: 44px; padding: 0 8px; color: var(--text); }
-    .modes .choices { display: flex; }
-    .choices button { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center;
-      min-width: 44px; min-height: 52px; gap: 4px; border-radius: 8px; font-size: 12px; }
-    .choices svg { width: 20px; height: 20px; }
-    .choices button[aria-pressed=true] { background: #f7c566; color: #372509; }
+    /* The + opens into this panel: .shape starts as the button and uncovers the tools as it grows, the + turns into the ×
+       and leads them out. All of it is inside .shape, so nothing is ever drawn ahead of it. .on opens and .back closes,
+       from wherever the other one was. */
+    .modes { position: fixed; z-index: 3; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); width: 372px; max-width: calc(100vw - 24px);
+      border-radius: 16px; color: var(--text); pointer-events: auto; }
+    .modes.on { box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); transition: box-shadow 60ms ease 140ms; }
+    .modes .shape { display: flex; padding: 3px; border: 1px solid var(--sep); border-radius: inherit; background: var(--bg); clip-path: var(--button); }
+    .modes.on .shape { clip-path: inset(0 round 16px); transition: clip-path 200ms cubic-bezier(.23,1,.32,1); }
+    .modes.back .shape { transition: clip-path 130ms cubic-bezier(.23,1,.32,1); }
+    .modes .choices { position: relative; display: flex; flex: 1; min-width: 0; padding-right: 4px; clip-path: inset(-4px var(--tools) -4px -4px); } /* up to the +, as it goes */
+    .modes.on .choices { clip-path: inset(-4px); transition: clip-path 200ms cubic-bezier(.23,1,.32,1); }
+    .modes.back .choices { transition: clip-path 130ms cubic-bezier(.23,1,.32,1); }
+    .modes .choices::after { content: ''; position: absolute; right: 0; top: 10px; bottom: 10px; width: 1px; background: var(--sep); }
+    .modes button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 52px; gap: 4px; border-radius: 12px; font-size: 12px; }
+    .modes .choices button { flex: 1 1 0; min-width: 0; }
+    .modes .choices svg { width: 20px; height: 20px; }
+    .modes .choices button[aria-pressed=true] { background: #f7c566; color: #372509; }
+    .modes .cancel { flex: none; width: 40px; margin-left: 4px; }
+    .modes .cancel svg { translate: var(--plus); pointer-events: none; }
+    .modes.on .cancel svg { translate: 0 0; rotate: 45deg; transition: translate 200ms cubic-bezier(.23,1,.32,1), rotate 200ms cubic-bezier(.23,1,.32,1); }
+    .modes.back .cancel svg { transition: translate 130ms cubic-bezier(.23,1,.32,1), rotate 130ms cubic-bezier(.23,1,.32,1); }
+    @media (prefers-reduced-motion: reduce) {
+      .modes { opacity: 0; transition: opacity 130ms ease; }
+      .modes.on { opacity: 1; transition: opacity 130ms ease; }
+      .modes * { transition: none !important; }
+      .modes .shape, .modes .choices { clip-path: none; }
+      .modes .cancel svg { translate: 0 0; rotate: 45deg; }
+    }
     .notice { width: 220px; }
     .tip { position: fixed; z-index: 5; display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 8px); padding: 4px 5px 4px 9px; background: var(--bg); color: var(--text);
       border: 1px solid var(--sep); border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); font-size: 12px; line-height: 16px; white-space: nowrap; pointer-events: none;
@@ -105,6 +129,7 @@
     .tip.on { visibility: visible; opacity: 1; translate: 0; transition: opacity 140ms cubic-bezier(.23,1,.32,1), translate 140ms cubic-bezier(.23,1,.32,1); }
     .tip.now { transition: none; }
     .tip kbd { min-width: 16px; padding: 0 4px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--ring); color: var(--text2); font: inherit; font-size: 11px; text-align: center; }
+    .tip:has(kbd[hidden]) { padding-right: 9px; }
     @media (prefers-reduced-motion: reduce) { .tip, .tip.on { translate: 0; transition: none; } }
     .list .rows { flex: 1; min-height: 0; padding: 5px; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; }
     .list .row { display: flex; align-items: flex-start; border-radius: 5px; }
@@ -120,9 +145,15 @@
     .panel .bar { display: flex; flex: none; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 13px; color: var(--text2); font-variant-numeric: tabular-nums; }
     .list .head { border-bottom: 1px solid var(--sep); }
     .list .handoff { flex: none; border-top: 1px solid var(--sep); }
-    .list .handoff a { display: flex; padding: 7px 12px; border-radius: 20px; font-weight: 600; background: #f7c566; color: #372509; text-decoration: none; align-items: center; }
-    .list .handoff a:hover, .list .handoff button:hover { box-shadow: inset 0 0 0 1px currentColor; }
-    .list .request { padding: 0 13px 10px; white-space: normal; user-select: all; -webkit-user-select: all; }
+    .list .handoff .send { justify-content: center; height: 32px; padding: 0 12px; border-radius: 20px; font-weight: 600; background: #f7c566; color: #372509; box-shadow: none; }
+    .list .handoff button:hover { box-shadow: inset 0 0 0 1px currentColor; }
+    .request { padding: 0 13px 10px; white-space: normal; user-select: all; -webkit-user-select: all; }
+    .failed.panel { width: auto; }
+    .failed .bar { flex-wrap: wrap; justify-content: flex-end; gap: 6px; padding: 7px 8px 7px 13px; }
+    .failed .bar .count { flex: 1 1 200px; margin-right: 6px; color: var(--text); }
+    .failed .bar button { flex: none; white-space: nowrap; }
+    .failed .bar .cancel { width: 28px; padding: 0; justify-content: center; box-shadow: none; }
+    .failed .cancel svg { rotate: 45deg; }
     .list .undo { border-top: 1px solid var(--sep); }
     .list .rows[hidden] + .undo { border-top: 0; }
     .panel .bar button { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px 0 9px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--ring); color: var(--text); transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease, scale 120ms ease; }
@@ -133,16 +164,21 @@
       .list .check:hover, .list .all:hover { background: var(--ok); color: #fff; box-shadow: none; }
     }
     @media (pointer: coarse) {
-      .tools button, .modes .cancel, .add, .card .acts button, .controls button, .hint button, .panel .bar button { min-width: 44px; min-height: 44px; font-size: 14px; justify-content: center; }
+      .tools button, .add, .card .acts button, .controls button, .hint button, .panel .bar button { min-width: 44px; min-height: 44px; font-size: 14px; justify-content: center; }
       .tools .pill { font-size: 13px; }
       .tools .new { font-size: 16px; border-radius: 22px; }
-      .tools .send { display: none; }
+      .tools .send { min-width: 88px; }
+      .tools .send:not([data-now]) { display: none; }
+      .modes { right: max(6px, env(safe-area-inset-right)); max-width: calc(100vw - 12px); }
+      .modes .shape { padding: 1px; }
+      .modes .choices { padding-right: 2px; }
+      .modes .cancel { width: 44px; margin-left: 0; }
       .add span { display: none; }
       .mark::after { content: ''; position: absolute; inset: -12px; }
       .list .check { width: 44px; height: 44px; margin: 8px 4px 0; }
       .list .open { min-height: 44px; font-size: 15px; }
       .panel .bar { min-height: 54px; }
-      .list .handoff a { min-height: 44px; font-size: 14px; }
+      .failed .bar .cancel { width: 44px; }
       .card .text, textarea { min-height: 32px; }
       .card .acts { justify-content: space-between; }
       .card .acts svg { display: none; }
@@ -158,6 +194,8 @@
   const markSvg = (flag) => '<svg width="13" height="14" viewBox="0 0 13 14"><path d="M3 0h7a3 3 0 0 1 3 3v4a3 3 0 0 1-3 3H3a3 3 0 0 1-3-3V3a3 3 0 0 1 3-3z"/>' +
     `<path d="M3 9.5V13L7 9.5z"/>${GLYPHS[flag] || GLYPHS.note}</svg>`;
   const icon = (path) => `<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+  // One + for the button that opens the tools and, turned, for the × that closes them.
+  const PLUS = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 1.5v9M1.5 6h9"/></svg>';
   const ICONS = {
     note: icon('M4 1.5h6a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-2.5 2.5H6l-3.5 2.3v-2.6a2.5 2.5 0 0 1-1-2.2V4A2.5 2.5 0 0 1 4 1.5Z M4 5h6M4 7.5h4'),
     circle: icon('M12.5 7A5.5 5.5 0 1 1 1.5 7a5.5 5.5 0 0 1 11 0Z'),
@@ -420,10 +458,11 @@
   let selectedOn = null; // the path the selection was made on
   let swallow = false;
   let hoverOutline = null, dragBox = null, hint = null;
-  let pill = null, unplaced = [], modes = null, notice = null;
+  let pill = null, unplaced = [], notice = null, failure = null;
+  let modes = null, closing = 0; // the panel of tools, and the time it has to go back into the +
   let list = null; // every note, open above the pill: { el, head, body, undo, rows (by note id), shown, top (the scroll at the last approval) }
   let current = null; // the note Next/Previous went to last
-  let agent = null; // the session that started hostnote: { label, url (its confirmation page) }
+  let agent = null; // the session hostnote sends to: { label, state (what its Send is doing), message (why it failed) }
   let page = location.pathname;
 
   // The note to open on the page a row of the list went to.
@@ -634,8 +673,8 @@
 
   // ---- Tooltips ---------------------------------------------------------------------------
 
-  // One for all the controls: what it does and its key, above the one under the mouse or reached
-  // with Tab. The first waits, the next ones show at once.
+  // One for all the controls: how it works and its key, centred above the one under the mouse or
+  // reached with Tab. The first waits, the next ones show at once.
   let tip = null, tipFor = null, tipTimer = 0, tipSeen = -Infinity;
 
   function tooltip(el, text, key) {
@@ -650,7 +689,9 @@
         tip.setAttribute('role', 'tooltip');
         tip.innerHTML = '<span></span><kbd></kbd>';
         tip.firstChild.textContent = text();
+        tip.firstChild.hidden = !text();
         tip.lastChild.textContent = key;
+        tip.lastChild.hidden = el.hasAttribute('data-now'); // on its way: the key no longer sends
         tip.classList.toggle('now', now);
         placeTip();
         tip.classList.add('on');
@@ -680,31 +721,67 @@
     const at = tipFor?.getBoundingClientRect();
     if (!at?.width) { hideTip(); tipFor = null; return; } // its control has gone
     if (!tip) return;
-    // Clear of the whole panel its control is in: over it, it would hide the line at the top.
-    const { top } = (tipFor.closest('.panel') || tipFor).getBoundingClientRect();
+    const { top } = (tipFor.closest('.modes') || tipFor).getBoundingClientRect();
     const w = tip.offsetWidth;
     tone(tip, pageDark());
     place(tip, Math.max(4, Math.min(at.left + (at.width - w) / 2, viewWidth() - w - 4)), top - tip.offsetHeight - 6);
   }
 
   const tools = div('tools');
-  const create = button('new', '+ Note', tools, () => setPick('note', true));
+  const create = button('new', PLUS + '<span>Note</span>', tools, () => setPick('note', true));
   create.setAttribute('aria-label', 'New note');
-  tooltip(create, () => 'New note', 'C');
-  const send = tools.appendChild(sendLink('Send'));
-  send.className = 'send';
-  tooltip(send, () => 'Send back to ' + agent?.label, 'S');
+  tooltip(create, () => (notes.length ? 'New note' : 'Press'), 'C');
+  const send = sendButton('send', 'Send', tools);
+
+  // Its × is the only thing in it that is not a tool.
   function openModes() {
-    modes = div('modes panel');
-    const prompt = div('prompt', modes);
-    prompt.textContent = matchMedia('(pointer: coarse)').matches ? 'Tap the page to leave a note' : 'Click the page or drag a box';
-    button('cancel', 'Cancel', prompt, () => setPick(null));
-    const choices = div('choices', modes);
-    for (const [mode, [label, how, about = how]] of Object.entries(HINTS)) {
-      const b = button('pick-' + mode, ICONS[mode] + label, choices, () => setPick(mode));
-      b.setAttribute('aria-pressed', mode === pick);
-      tooltip(b, () => about[0].toUpperCase() + about.slice(1), Object.keys(MODES).find((k) => MODES[k] === mode).toUpperCase());
+    clearTimeout(closing);
+    if (!modes) {
+      modes = div('modes');
+      const shape = div('shape', modes);
+      const choices = div('choices', shape);
+      for (const [mode, [label, , how]] of Object.entries(HINTS)) {
+        const b = button('pick-' + mode, ICONS[mode] + label, choices, () => setPick(mode));
+        b.setAttribute('aria-pressed', mode === pick);
+        tooltip(b, () => how, Object.keys(MODES).find((k) => MODES[k] === mode).toUpperCase());
+      }
+      cancelButton(shape, () => setPick(null));
+      tone(modes, pageDark());
+      aimModes();
+      modes.getBoundingClientRect(); // drawn once as the button, to grow from there
     }
+    modes.inert = false;
+    tools.inert = true;
+    modes.classList.remove('back');
+    modes.classList.add('on');
+  }
+
+  // Where the + is in the panel, for its shape, its tools and its ×.
+  function aimModes() {
+    const from = create.getBoundingClientRect(), to = modes.getBoundingClientRect();
+    const plus = create.firstChild.getBoundingClientRect(), x = modes.querySelector('.cancel').getBoundingClientRect();
+    // 20px more: gone just before the shape is the button, with no stray letter beside the +.
+    modes.style.setProperty('--tools', modes.querySelector('.choices').getBoundingClientRect().right - from.left + 20 + 'px');
+    modes.style.setProperty('--button', `inset(${from.top - to.top}px ${to.right - from.right}px ${to.bottom - from.bottom}px ${from.left - to.left}px round ${getComputedStyle(create).borderRadius})`);
+    modes.style.setProperty('--plus', `${plus.left + plus.width / 2 - x.left - x.width / 2}px ${plus.top + plus.height / 2 - x.top - x.height / 2}px`);
+  }
+
+  // Back into the +, or gone at once when a tool or a note takes its place.
+  function closeModes(now) {
+    clearTimeout(closing);
+    if (!modes) return;
+    tools.inert = false;
+    if (now) { modes.remove(); modes = null; return; }
+    aimModes();
+    modes.inert = true;
+    modes.classList.replace('on', 'back');
+    closing = setTimeout(() => closeModes(true), 130);
+  }
+
+  function cancelButton(parent, does) {
+    const b = button('cancel', PLUS, parent, does);
+    b.setAttribute('aria-label', 'Cancel');
+    tooltip(b, () => '', 'Escape');
   }
 
   function showList() {
@@ -718,25 +795,25 @@
     const dark = pageDark();
     tone(tools, dark);
     if (modes) tone(modes, dark);
-    tools.hidden = !!(field || pick);
-    create.textContent = notes.length ? '+' : '+ Note';
+    tools.hidden = !!(field || (pick && !modes));
+    create.lastChild.hidden = !!notes.length;
     if (!notes.length) {
       pill?.remove();
       pill = null;
       if (!waiting().length) closeList();
     } else {
-      if (!pill) send.before(pill = button('pill', '', tools, () => { if (list) closeList(); else showList(); }));
+      if (!pill) pill = button('pill', '', tools, () => { if (list) closeList(); else showList(); });
       const labels = { ask: 'question', done: 'done', open: 'open', check: 'to check', removed: 'removed' };
       pill.textContent = Object.entries(labels).map(([state, name]) => {
         const count = notes.filter((n) => stateOf(n) === state).length;
         return count && `${count} ${name}${state === 'ask' && count > 1 ? 's' : ''}`;
       }).filter(Boolean).join(' · ');
     }
-    send.hidden = !agent || !notes.some((n) => stateOf(n) === 'open');
-    if (agent) send.href = agent.url;
+    send.hidden = !agent || !sendable();
+    drawSend(send);
     // One line, in a narrow pane too.
     if (tools.scrollWidth > tools.clientWidth + 1) pill.textContent = notes.length + ' notes';
-    if (!tools.hidden) ui.style.setProperty('--above-tools', (innerHeight - tools.getBoundingClientRect().top + 8) + 'px');
+    if (!tools.hidden) ui.style.setProperty('--above-tools', (innerHeight - (pick ? modes : tools).getBoundingClientRect().top + 8) + 'px');
     if (list) drawList();
     const gone = waiting();
     if (!list && gone.length) {
@@ -747,6 +824,7 @@
       notice.parentElement.remove();
       notice = null;
     }
+    drawFailure(dark);
   }
 
   const ORDER = ['ask', 'check', 'removed', 'done', 'open'];
@@ -762,31 +840,70 @@
 
   const REQUEST = 'Read my feedbacks and fix. In .hostnote.md, act on each note with no → reply. Append " → done: what changed" or " → ask: question". Never delete a line.';
 
-  // Only a link to a separate confirmation page. The app under review cannot send a prompt.
   async function findAgent() {
     try {
-      const { label, url: page } = await (await fetch(API + '/agent', { cache: 'no-store' })).json();
-      const url = new URL(page);
-      if (label && url.protocol === 'http:' && url.hostname === location.hostname && url.port !== location.port && !url.username && !url.password) return { label, url: url.href };
-    } catch {}
-    return null;
+      const to = await (await fetch(API + '/agent', { cache: 'no-store' })).json();
+      return to?.label ? to : null;
+    } catch { return null; }
   }
 
-  function sendLink(text) {
-    const link = document.createElement('a');
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    link.textContent = text;
-    return link;
+  // ---- Sending the open notes ---------------------------------------------------------------
+
+  // The server sends, waits for a busy session and says where it is at. The page asks, or calls it off.
+  const SENDING = { sending: 'Sending…', waiting: 'Waiting', sent: 'Sent' };
+  const sendable = () => !!SENDING[agent?.state] || notes.some((n) => stateOf(n) === 'open');
+
+  function pressSend() {
+    const { state } = agent;
+    if (state === 'sending' || state === 'sent') return;
+    agent = { ...agent, state: state === 'waiting' ? undefined : 'sending' };
+    draw();
+    tellServer(state === 'waiting' ? 'DELETE' : 'POST');
   }
 
-  function offerHandoff(parent) {
-    const bar = div('bar', parent);
-    div('count', bar);
-    if (agent) {
-      bar.appendChild(sendLink('Send to ' + agent.label)).href = agent.url;
-      return;
+  async function tellServer(method) {
+    const { label } = agent;
+    const res = await fetch(API + '/send', { method }).catch(() => null);
+    if (!res) warn(`No answer from hostnote. Check ${label} before you send again.`);
+    // An older hostnote still running serves this page too, without this.
+    else if (res.status === 404) warn('Not sent. Restart hostnote, then try again.');
+    load();
+  }
+
+  function sendButton(cls, text, parent) {
+    const b = button(cls, text, parent, pressSend);
+    b.dataset.text = text;
+    b.setAttribute('aria-live', 'polite');
+    tooltip(b, () => (agent?.state === 'waiting' ? `Sends when ${agent.label} is free` : 'To ' + agent?.label), 'S');
+    return b;
+  }
+
+  function drawSend(b) {
+    const now = SENDING[agent?.state];
+    b.toggleAttribute('data-now', !!now);
+    if (b.textContent !== (now || b.dataset.text)) b.textContent = now || b.dataset.text;
+  }
+
+  // Why the last one failed, in the list when it is open, else over the toolbar, until it is closed or Send is pressed again.
+  function drawFailure(dark) {
+    const text = agent?.state === 'failed' && !field && !pick && !notice && agent.message;
+    if (!text) { failure?.remove(); failure = null; return; }
+    if (!failure) {
+      failure = div('failed');
+      const bar = div('bar', failure);
+      div('count', bar).setAttribute('role', 'alert');
+      copyButton(bar, failure);
+      button('cancel', PLUS, bar, () => { agent = { ...agent, state: undefined }; draw(); tellServer('DELETE'); }).setAttribute('aria-label', 'Close');
     }
+    const home = list?.handoff || ui;
+    if (failure.parentElement !== home) home.prepend(failure);
+    failure.classList.toggle('panel', !list);
+    tone(failure, dark);
+    const line = failure.querySelector('.count');
+    if (line.textContent !== text) line.textContent = text;
+  }
+
+  function copyButton(bar, parent) {
     const request = div('request', parent);
     request.textContent = REQUEST;
     request.hidden = true;
@@ -800,6 +917,15 @@
         request.hidden = false;
       }
     });
+  }
+
+  function offerHandoff(parent) {
+    const bar = div('bar offer', parent);
+    div('count', bar);
+    if (!agent) return copyButton(bar, parent);
+    const b = sendButton('send', 'Send to ' + agent.label, bar);
+    b.style.minWidth = b.offsetWidth + 'px'; // as wide whatever it says
+    drawSend(b);
   }
 
   function openList() {
@@ -817,6 +943,8 @@
     const rows = notes.map((n) => ({ id: n.id, state: stateOf(n), note: n.note, reply: replyOf(n),
       meta: [labelOf(n), n.page, drawn.get(n.id)?.at?.changed && 'Text changed', unplaced.includes(n) && 'not placed'].filter(Boolean).join(' · ') }))
       .sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
+    const sender = list.handoff.querySelector('.send');
+    if (sender) drawSend(sender);
     const gone = waiting();
     // Drawn again only when something changed, row by row: the list keeps its scroll and focus.
     const shown = JSON.stringify([rows, gone.length]);
@@ -825,8 +953,8 @@
     const open = rows.filter((r) => r.state === 'open').length;
     list.handoff.hidden = !open;
     if (open) {
-      if (!list.handoff.firstChild) offerHandoff(list.handoff);
-      list.handoff.querySelector('.count').textContent = `${open} open`;
+      if (!list.handoff.querySelector('.offer')) offerHandoff(list.handoff);
+      list.handoff.querySelector('.offer .count').textContent = `${open} open`;
     }
     const done = rows.filter((r) => r.state === 'done').length;
     list.head.hidden = !done && !(rows.length && gone.length);
@@ -956,6 +1084,7 @@
     list.el.remove();
     list = null;
     sendApproved();
+    schedule();
   }
 
   // A note's card, on its page: there first when it is another one.
@@ -1185,6 +1314,7 @@
 
   function openField(pending, spot, anchor, range) {
     closeField();
+    closeModes(true);
     anchors.delete(undefined); // the last field's anchor: a pending note has no id
     const el = div('field');
     const input = document.createElement('textarea');
@@ -1333,20 +1463,19 @@
     }, true);
   }
 
-  // Each tool's name, how to use it, and what its tooltip says when that is something else.
+  // Each tool's name, how to use it in the bar shown once it is picked, and in its tooltip.
   const HINTS = {
-    note: ['Note', 'click an element or drag a box'],
-    circle: ['Circle', 'tap an item or drag an oval', 'click an item or drag an oval'],
-    draw: ['Draw', 'draw a line on the page'],
-    arrow: ['Arrow', 'drag toward the target'],
-    layout: ['Layout', 'click an element or drag a box', 'a note with size and position'],
-    add: ['Add', 'click where it goes or drag an area'],
+    note: ['Note', 'click an element or drag a box', 'Click, or drag a box'],
+    circle: ['Circle', 'tap an item or drag an oval', 'Click, or drag an oval'],
+    draw: ['Draw', 'draw a line on the page', 'Draw a line'],
+    arrow: ['Arrow', 'drag toward the target', 'Drag to the target'],
+    layout: ['Layout', 'click an element or drag a box', 'Click to save size and position'],
+    add: ['Add', 'click where it goes or drag an area', 'Click where it goes'],
   };
 
   function setPick(mode, choose = false) {
     pick = mode;
-    modes?.remove();
-    modes = null;
+    if (!choose) closeModes(!!mode);
     pad?.remove();
     pad = null;
     resetGesture();
@@ -1363,7 +1492,7 @@
       if (['circle', 'draw', 'arrow'].includes(mode)) pad = inkPad(mode);
       hint = div('hint');
       hint.innerHTML = `<b>${HINTS[mode][0]}</b>: ${!pad && matchMedia('(pointer: coarse)').matches ? 'tap the page' : HINTS[mode][1]}`;
-      button('cancel', 'Cancel', hint, () => setPick(null));
+      cancelButton(hint, () => setPick(null));
     } else document.documentElement.removeAttribute('data-hostnote-pick');
     schedule();
   }
@@ -1552,7 +1681,7 @@
     if (on === field?.input || on === card?.edit) return;
     if (saving() && e.key !== 'Escape') return;
     const k = letter(e);
-    const sends = k === 's' && notes.some((n) => stateOf(n) === 'open');
+    const sends = k === 's' && sendable();
     if (!e.metaKey && !e.altKey && !e.ctrlKey && !e.repeat && (MODES[k] || k === 'n' || sends) && !typing(e)) {
       if (k !== 'n' && e.shiftKey) return;
       stop(e);
@@ -1560,7 +1689,7 @@
       if (k === 'n') { if (pick) setPick(null); go(e.shiftKey ? -1 : 1); }
       else if (sends) {
         if (pick) setPick(null);
-        if (agent) send.click();
+        if (agent) pressSend();
         else if (!list) showList();
       } else if (k === 'c' && !pick) addNote();
       else setPick(MODES[k]);
