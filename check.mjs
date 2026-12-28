@@ -1144,6 +1144,11 @@ else {
       const plus = await centre(`r.querySelector('.new')`);
       const cut = () => layer(`(() => { const s = r.querySelector('.modes .shape'); return s && s.getAnimations().length ? getComputedStyle(s).clipPath : null; })()`);
       const half = async () => { await click(...plus); assert.match(await cut(), /^inset\(\d/, 'still growing'); };
+      // How much of the shape, as it is cut now, has readable tools in it: never an empty panel.
+      const filled = (first = '') => js(`(async () => { const r = document.querySelector('hostnote-layer').shadowRoot; ${first}
+        const cut = (sel, i) => parseFloat(getComputedStyle(r.querySelector(sel)).clipPath.slice(6).split(' ')[i]), box = (sel) => r.querySelector(sel).getBoundingClientRect();
+        const from = box('.modes .shape').left + cut('.modes .shape', 3), to = box('.modes .shape').right - cut('.modes .shape', 1);
+        return getComputedStyle(r.querySelector('.modes .choices')).opacity * (box('.modes .choices').right - cut('.modes .choices', 1) - from) / (to - from); })()`);
       await click(...plus);
       await sleep(400);
       const arrow = await centre(`r.querySelector('.pick-arrow')`), x = await centre(`r.querySelector('.modes .cancel')`);
@@ -1159,6 +1164,7 @@ else {
       try {
         await half();
         await sleep(300);
+        assert.ok(await filled() > 0.6, 'the tools come out with the shape');
         await click(...arrow);
         assert.ok((await hintText()).startsWith('Arrow:'), 'a tool');
         await key('Escape', 'Escape');
@@ -1171,7 +1177,8 @@ else {
         await click(...plus); // before it is gone: it opens again from where it is
         await sleep(250);
         assert.equal(await layer(`r.querySelector('.modes').className.includes('on')`), true);
-        await key('Escape', 'Escape');
+        const closing = await filled(`r.querySelector('.modes .cancel').click(); for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);`);
+        assert.ok(closing > 0.6, 'and stay while it closes over them');
         await sleep(250);
         assert.equal(await layer(`r.querySelector('.modes')`), null);
         await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });

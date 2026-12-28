@@ -94,17 +94,18 @@
     .panel { position: fixed; z-index: 3; right: 12px; bottom: var(--above-tools, 44px); display: flex; flex-direction: column; width: 400px; max-width: calc(100vw - 24px); max-height: min(560px, calc(100vh - var(--above-tools, 44px) - 12px));
       overflow: hidden; background: var(--bg); color: var(--text); border: 1px solid var(--sep); border-radius: 8px;
       box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); pointer-events: auto; }
-    /* The + opens into this panel: .shape starts as the button and grows, the tools come in just behind, the + turns into
-       the ×. All of it is inside .shape, so nothing is ever drawn ahead of it. .on opens and .back closes, from wherever
-       the other one was. */
+    /* The + opens into this panel: .shape starts as the button and uncovers the tools as it grows, the + turns into the ×
+       and leads them out. All of it is inside .shape, so nothing is ever drawn ahead of it. .on opens and .back closes,
+       from wherever the other one was. */
     .modes { position: fixed; z-index: 3; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); width: 372px; max-width: calc(100vw - 24px);
       border-radius: 16px; color: var(--text); pointer-events: auto; }
     .modes.on { box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); transition: box-shadow 60ms ease 140ms; }
     .modes .shape { display: flex; padding: 3px; border: 1px solid var(--sep); border-radius: inherit; background: var(--bg); clip-path: var(--button); }
     .modes.on .shape { clip-path: inset(0 round 16px); transition: clip-path 200ms cubic-bezier(.23,1,.32,1); }
     .modes.back .shape { transition: clip-path 130ms cubic-bezier(.23,1,.32,1); }
-    .modes .choices { position: relative; display: flex; flex: 1; min-width: 0; padding-right: 4px; opacity: 0; }
-    .modes.on .choices { opacity: 1; transition: opacity 110ms ease 70ms; }
+    .modes .choices { position: relative; display: flex; flex: 1; min-width: 0; padding-right: 4px; clip-path: inset(-4px var(--tools) -4px -4px); } /* up to the +, as it goes */
+    .modes.on .choices { clip-path: inset(-4px); transition: clip-path 200ms cubic-bezier(.23,1,.32,1); }
+    .modes.back .choices { transition: clip-path 130ms cubic-bezier(.23,1,.32,1); }
     .modes .choices::after { content: ''; position: absolute; right: 0; top: 10px; bottom: 10px; width: 1px; background: var(--sep); }
     .modes button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 52px; gap: 4px; border-radius: 12px; font-size: 12px; }
     .modes .choices button { flex: 1 1 0; min-width: 0; }
@@ -118,8 +119,7 @@
       .modes { opacity: 0; transition: opacity 130ms ease; }
       .modes.on { opacity: 1; transition: opacity 130ms ease; }
       .modes * { transition: none !important; }
-      .modes .choices { opacity: 1; }
-      .modes .shape { clip-path: none; }
+      .modes .shape, .modes .choices { clip-path: none; }
       .modes .cancel svg { translate: 0 0; rotate: 45deg; }
     }
     .notice { width: 220px; }
@@ -756,10 +756,12 @@
     modes.classList.add('on');
   }
 
-  // Where the + is in the panel, for its shape and for its ×.
+  // Where the + is in the panel, for its shape, its tools and its ×.
   function aimModes() {
     const from = create.getBoundingClientRect(), to = modes.getBoundingClientRect();
     const plus = create.firstChild.getBoundingClientRect(), x = modes.querySelector('.cancel').getBoundingClientRect();
+    // 20px more: gone just before the shape is the button, with no stray letter beside the +.
+    modes.style.setProperty('--tools', modes.querySelector('.choices').getBoundingClientRect().right - from.left + 20 + 'px');
     modes.style.setProperty('--button', `inset(${from.top - to.top}px ${to.right - from.right}px ${to.bottom - from.bottom}px ${from.left - to.left}px round ${getComputedStyle(create).borderRadius})`);
     modes.style.setProperty('--plus', `${plus.left + plus.width / 2 - x.left - x.width / 2}px ${plus.top + plus.height / 2 - x.top - x.height / 2}px`);
   }
