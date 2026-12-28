@@ -83,7 +83,6 @@ async function inspect(block, queue, picked) {
   const thread = picked ? undefined : await conversation(agent, fg.pid, queue);
   if (thread === null) return null;
   const identity = JSON.stringify([session, pane.owner, fg.pid, fg.user_id, fg.name, fg.path, fg.cwd, app, thread]);
-  // Only Codex can queue another turn without typing in the terminal.
   const ready = records.every(r => r.state === 'idle' || r.state === 'done' || (queue && agent === 'codex' && r.state === 'working'));
   return { agent, identity, ready, thread, call, executable: fg.path };
 }
@@ -159,19 +158,38 @@ export async function connectAgent(folder, picked) {
   const start = await inspect(block, !picked, picked).catch(() => null);
   if (!start) return null;
   const label = labels[start.agent];
-  const fail = message => ({ ok: false, message });
+  // busy: nothing was typed, and it can be tried again. Any other failure is final.
+  const fail = (message, busy = false) => ({ ok: false, busy, message });
+  const lost = `Could not reach ${label}. Check the original session.`;
+  const typed = `Couldn’t confirm it arrived. Check ${label} first.`;
+  // Only Codex can queue another turn without typing in the terminal.
+  let queue = start.agent === 'codex' && !picked;
   let sending = false;
+
+  // Whether the request can go now. Writes nothing.
+  async function look() {
+    const current = await inspect(block, queue, picked);
+    if (current?.identity !== start.identity) return fail('The original session changed or closed.');
+    if (!current.ready) return fail(`${label} is busy or waiting for you.`, true);
+    if (queue) return { ok: true, current };
+    const { modes } = await current.call('modes');
+    if (!modes.some(m => m.name === 'bracketed_paste' && m.set === true) || !await promptMatches(current, '')) {
+      return fail(`Check that ${label} has an empty prompt.`, true);
+    }
+    return { ok: true, current };
+  }
+
   return {
     label,
+    look: () => look().catch(() => fail(lost)),
     async send() {
       if (sending) return fail('Already sending to ' + label + '.');
       sending = true;
       let attempted = false;
       try {
-        let current = await inspect(block, !picked, picked);
-        if (current?.identity !== start.identity) return fail('The original session changed or closed.');
-        if (!current.ready) return fail(`${label} is busy or waiting for you.`);
-        if (start.agent === 'codex' && !picked) {
+        let now = await look();
+        if (!now.ok) return now;
+        if (queue) {
           // Use the running binary, not a project-local wrapper that may select another account.
           attempted = true;
           try {
@@ -184,15 +202,11 @@ export async function connectAgent(folder, picked) {
             if (error.code !== 1 || error.killed || error.signal || error.stdout !== '' ||
                 ![denied, warning + '\n' + denied].includes(error.stderr?.trimEnd())) throw error;
           }
-          attempted = false;
-          current = await inspect(block, false);
-          if (current?.identity !== start.identity || !current.ready) return fail('Check that the original Codex session is idle.');
+          attempted = queue = false; // the sandbox stays: type from now on
+          now = await look();
+          if (!now.ok) return now.busy ? now : fail('Hostnote can’t tell which Codex conversation is open.');
         }
-        const { modes } = await current.call('modes');
-        if (!modes.some(m => m.name === 'bracketed_paste' && m.set === true) || !await promptMatches(current, '')) {
-          return fail(`Check that ${label} has an empty prompt.`);
-        }
-        const write = async data => (await current.call('write', { data })).bytes_written === Buffer.byteLength(data);
+        const write = async data => (await now.current.call('write', { data })).bytes_written === Buffer.byteLength(data);
         attempted = true;
         if (!await write('\x1b[200~' + prompt + '\x1b[201~')) throw new Error();
         await sleep(150);
@@ -200,8 +214,7 @@ export async function connectAgent(folder, picked) {
         if (after?.identity !== start.identity || !after.ready || !await promptMatches(after, prompt) || !await write('\r')) throw new Error();
         return { ok: true, message: 'Sent to ' + label + '.' };
       } catch {
-        if (attempted) return fail(`Check ${label} before retrying. Hostnote couldn’t confirm delivery.`);
-        return fail(`Could not reach ${label}. Check the original session.`);
+        return fail(attempted ? typed : lost);
       } finally {
         sending = false;
       }

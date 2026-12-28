@@ -63,7 +63,7 @@ Open the URL it prints instead of your dev server's. Add `--tailnet` to also ser
 | L | An arrow: drag toward the target. |
 | W | A layout note: click an element, or drag a box. The line adds its size and position, and the window's size. |
 | A | Something to add: click the edge it goes on, or drag an area. |
-| S | Send the open notes back to your agent. You confirm in the tab it opens. |
+| S | Send the open notes to your agent, straight away. Press it again to cancel while it waits. |
 | N / ⇧N | Next / previous note. |
 | Escape | Cancel. |
 
@@ -80,7 +80,7 @@ Tap **+ Note** (or **+** beside the count), then tap the part of the page you me
 - **Draw** follows your finger for one stroke, like an underline or a loop
 - **Layout** records the element's position and size. **Add** marks where something should go
 
-Type what you want changed and tap **Save**. The mark and comment share one line in `.hostnote.md`. The agent gets the target, the shape and the window size. While a drawing tool is active, your finger draws instead of scrolling. Tap **Cancel** to go back to browsing.
+Type what you want changed and tap **Save**. The mark and comment share one line in `.hostnote.md`. The agent gets the target, the shape and the window size. While a drawing tool is active, your finger draws instead of scrolling. Tap **×** to go back to browsing.
 
 ### In Rex
 
@@ -115,11 +115,13 @@ Use **Answer** on a blue question. Saving puts your request, the question and yo
 
 ### Send open notes to your agent
 
-Ask the session you want to work with to start hostnote. In a Rex pane, hostnote can recognize Codex, Claude Code, Grok and agy. Choose **Send** next to the count, or press S. A separate tab shows the open notes across all pages. Review them, then click **Send to Codex** (or the agent shown). On a phone, open the count to find Send. The request asks the original session to read `.hostnote.md`.
+Ask the session you want to work with to start hostnote. In a Rex pane, hostnote can recognize Codex, Claude Code, Grok and agy. Choose **Send** next to the count, or press S. The request goes to that session straight away, with no confirmation, and the button says **Sent**. It asks the session to read `.hostnote.md` and act on the open notes of every page. On a phone, open the count to find Send.
+
+If the agent is busy, the button says **Waiting** and hostnote sends the request when it is free, for up to 10 minutes. Press **Waiting** to cancel. The wait goes on if you reload the page, and ends when you stop hostnote.
 
 For Codex and Claude Code, hostnote checks the conversation. For Grok and agy, it can only check that the original terminal process is still running. If you switch conversations in that process, restart hostnote from the conversation you want to use.
 
-If hostnote can't identify the session, choose **Copy request** and paste it into your agent. If the browser blocks copying, select the text below the button. If delivery is uncertain, check the original session before trying again.
+If hostnote can't identify the session, open the count, choose **Copy request** and paste it into your agent. If the browser blocks copying, select the text below the button. When a send fails, the page says why, with **Copy request** beside it. hostnote never sends again by itself, so if delivery is uncertain, check the original session first.
 
 For any agent that can read the file, you can also add this to your `AGENTS.md` or `CLAUDE.md`.
 
@@ -137,7 +139,9 @@ Don't want notes in git? Add `.hostnote.md` to your `.gitignore`.
 
 ## Is it safe?
 
-hostnote listens on `127.0.0.1` and, with `--tailnet`, your Tailscale address. Use it with apps and devices you trust. Anyone who can reach the review can edit notes and, when an agent is connected, confirm a request to change your project. The confirmation page uses a separate port on the same machine.
+hostnote listens on `127.0.0.1` and, with `--tailnet`, your Tailscale address. Use it only with apps, people and devices you trust.
+
+When an agent is connected, sending asks for no confirmation. So any script running on the page you review, the app's own or a third party's, can write notes and have your agent act on them in your project. With `--tailnet`, so can anyone who can open the page. The page can't change the request itself, which only says to act on `.hostnote.md`, or choose another session. But the notes are what your agent reads and acts on.
 
 hostnote rejects unknown domain names and requests from other sites. To load its script, it drops the page's Content-Security-Policy header, so don't use it to judge your CSP.
 
