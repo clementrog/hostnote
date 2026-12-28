@@ -448,6 +448,13 @@ await check('a send is one POST with nothing in it: no text, no session, not fro
       const status = await new Promise((done, fail) => http.request(url + 'send', { method, headers: { origin } }, (res) => done(res.resume().statusCode)).on('error', fail).end());
       assert.equal(status, 403, origin);
     }
+    // Another name of this machine can leave notes, as before. The network could have given that name, so it can't send them.
+    const named = (method, what) => new Promise((done, fail) => http.request(url + what, { method, headers: { host: OTHER, origin: `http://${OTHER}` } }, (res) => {
+      let text = ''; res.on('data', (c) => (text += c)).on('end', () => done([res.statusCode, text]));
+    }).on('error', fail).end());
+    assert.equal((await named('GET', 'notes'))[0], 200);
+    assert.deepEqual(await named('GET', 'agent'), [200, 'null']);
+    assert.equal((await named('POST', 'send'))[0], 403);
     assert.equal((await fetch(url + 'send')).status, 404, 'a GET sends nothing');
     assert.equal(agent.sent, 0);
     assert.deepEqual((await Promise.all([ask('POST'), ask('POST')])).sort(), [200, 409]);
@@ -496,6 +503,16 @@ await check('a busy session is waited for: sent once when it is free, or never w
       free(agent);
       await later();
       assert.deepEqual([await state(), agent.sent], [undefined, 1], 'answered meanwhile');
+    }),
+    wait(async ({ agent, state, one }) => {
+      let looks = 0;
+      agent.look = async () => { // the last note is answered while the last look is on its way
+        if (++looks === 2) fs.writeFileSync(one.file, fs.readFileSync(one.file, 'utf8').replace('-->', '--> → done: yes'));
+        return { ok: true };
+      };
+      agent.answer = { ok: true };
+      await later();
+      assert.deepEqual([await state(), agent.sent, looks], [undefined, 1, 2], 'answered at the last moment');
     }),
     wait(async ({ agent, state, url }) => {
       await until(state, 'failed');
@@ -1507,6 +1524,12 @@ else {
         await until(toolbar, 'Sent');
         assert.equal(await line(), null, 'gone with the next send');
         await until(toolbar, 'Send');
+
+        await js("window.__fetch = window.fetch; window.fetch = (u, o) => o?.method === 'POST' ? Promise.reject() : window.__fetch(u, o)");
+        await key('KeyS', 's');
+        await sleep(200);
+        assert.match(await layer('r.textContent'), /No answer from hostnote\. Check Claude Code before you send again\./);
+        await js('window.fetch = window.__fetch');
 
         // One line in a narrow pane, whatever the count.
         const many = (n, tail) => Array.from({ length: n }, (_, i) => note(`m${n}x${i}`, '/', tail));

@@ -860,9 +860,11 @@
   }
 
   async function tellServer(method) {
+    const { label } = agent;
     const res = await fetch(API + '/send', { method }).catch(() => null);
+    if (!res) warn(`No answer from hostnote. Check ${label} before you send again.`);
     // An older hostnote still running serves this page too, without this.
-    if (!res || res.status === 404) warn('Not sent. Restart hostnote, then try again.');
+    else if (res.status === 404) warn('Not sent. Restart hostnote, then try again.');
     load();
   }
 

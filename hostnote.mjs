@@ -216,10 +216,10 @@ function sender({ agent, notes, changed, patience }) {
       }
       await sleep(1000);
       if (job !== mine) return;
-      if (!open()) break;
       if (Date.now() > until) return now('failed', `${agent.label} stayed busy for 10 minutes. Nothing was sent.`);
       const seen = await agent.look();
       if (job !== mine) return;
+      if (!open()) break;
       free = seen.ok ? free + 1 : 0;
       missed = seen.ok || seen.busy ? 0 : missed + 1;
       if (missed === 3) return now('failed', seen.message);
@@ -303,6 +303,7 @@ async function magicDNSName(ip) {
 // Only this machine's names (and its MagicDNS name, see start) are served, not a name some
 // site's DNS points at 127.0.0.1.
 const LOCAL_HOST = /^(localhost|[\w-]+\.localhost|[\d.]+|\[[0-9a-f:.]+\]|[\w-]+)(:\d+)?$/i;
+const SURE_HOST = /^(localhost|[\d.]+|\[[0-9a-f:.]+\])(:\d+)?$/i;
 const hostOf = (url) => { try { return new URL(url).host; } catch { return null; } };
 // A request the page itself sends; another site's carries its own Origin.
 const sameOrigin = (req) => !req.headers.origin || hostOf(req.headers.origin) === req.headers.host;
@@ -350,7 +351,10 @@ export async function start({ target, listenFrom = target + 1000, folder = proje
   if (tailnet && !ts.v4.length) throw new Error('--tailnet: this machine has no Tailscale address. Is Tailscale connected?');
   const tsName = tailnet ? await magicDNSName(ts.v4[0]) : null;
   const names = new Set(tsName ? [tsName] : []);
-  const knownHost = (host = '') => LOCAL_HOST.test(host) || names.has(host.replace(/:\d+$/, '').toLowerCase());
+  const named = (host) => names.has(host.replace(/:\d+$/, '').toLowerCase());
+  const knownHost = (host = '') => LOCAL_HOST.test(host) || named(host);
+  // Stricter for sending: the network you are on can point any one-word name at 127.0.0.1.
+  const sendsFrom = (host) => SURE_HOST.test(host) || named(host);
 
   const notes = store(path.join(folder, '.hostnote.md'));
   const overlay = path.join(here, 'overlay.js');
@@ -368,8 +372,9 @@ export async function start({ target, listenFrom = target + 1000, folder = proje
       res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
       return res.end(fs.readFileSync(overlay));
     }
-    if (url.pathname === '/__hostnote/agent' && req.method === 'GET') return json(200, sending?.info() ?? null);
+    if (url.pathname === '/__hostnote/agent' && req.method === 'GET') return json(200, sendsFrom(req.headers.host) && sending?.info() || null);
     if (url.pathname === '/__hostnote/send' && ['POST', 'DELETE'].includes(req.method)) {
+      if (!sendsFrom(req.headers.host)) return json(403, { error: 'unknown host' });
       if (req.headers['transfer-encoding'] || Number(req.headers['content-length'])) return json(400, { error: 'takes no body' });
       const done = req.method === 'POST' ? sending?.start() : sending?.stop();
       return json(done ? 200 : 409, sending?.info() ?? null);
