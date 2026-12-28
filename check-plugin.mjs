@@ -4,6 +4,7 @@ import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
 const here = import.meta.dirname;
@@ -56,14 +57,18 @@ const env = { HOME: dir, PATH: [bin, '/usr/bin', '/bin', '/usr/sbin'].join(':') 
 const helper = async (...args) => JSON.parse((await promisify(execFile)(process.execPath, [path.join(here, 'plugin.mjs'), ...args], { env })).stdout);
 
 // A program in its own folder and process group, as in a pane. Resolves with the first thing it prints.
-const run = (cwd, args) => new Promise((resolve, reject) => {
-  const child = spawn(process.execPath, args, { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'inherit'] });
+const run = (cwd, args, pane) => new Promise((resolve, reject) => {
+  const child = spawn(process.execPath, args, { cwd, env: pane ? { ...env, REX_BLOCK: pane } : env, detached: true, stdio: ['ignore', 'pipe', 'inherit'] });
   children.push(child);
   child.stdout.once('data', (d) => resolve({ child, text: String(d) }));
   child.once('exit', (code) => reject(new Error('exited with ' + code)));
 });
-const serve = async (cwd, type) => Number((await run(cwd, ['-e', `const s = require('http').createServer((q, r) => {
-  r.setHeader('content-type', '${type}'); r.end('<h1>Hi</h1>'); }).listen(0, '127.0.0.1', () => console.log(s.address().port))`])).text);
+const server = (type) => `const s = require('http').createServer((q, r) => {
+  r.setHeader('content-type', '${type}'); r.end('<h1>Hi</h1>'); }).listen(0, '127.0.0.1', () => console.log(s.address().port))`;
+const serve = async (cwd, type, pane) => Number((await run(cwd, ['-e', server(type)], pane)).text);
+// As Next.js does: a command starts the server, which changes its title. ps then shows no environment for it.
+const serveHidden = (cwd, pane) => run(cwd, ['-e', `require('child_process').spawn(process.execPath,
+  ['-e', ${JSON.stringify("process.title = 'next-server (v16.0.0)';" + server('text/html'))}], { stdio: 'inherit' })`], pane);
 const note = (folder, text, reply = '') => fs.appendFileSync(path.join(folder, '.hostnote.md'), `- / · \`h1\` "Hi" — ${text} <!-- id:${text.length}ab -->${reply}\n`);
 const agent = (label, cwd, more) => ({ tab: 'window:1', name: label, cwd, title: label + ' title', ...more });
 const browser = { tab: 'window:1', name: 'node', cwd: web };
@@ -111,6 +116,44 @@ try {
   await new Promise((resolve) => opened.once('close', resolve));
   await assert.rejects(fetch(second));
   console.log('ok   several servers make a list, with running hostnotes and their open notes; closing the pane stops its hostnote');
+
+  // The project now has two servers of nobody's. The agent's own is in another folder.
+  const opens = (port, pane) => assert.deepEqual(calls().map((c) => c.slice(-3)), [['pane', pane, String(port)]]);
+  const own = await serve(other, 'text/html', id(1));
+  assert.deepEqual(await helper('annotate', id(1)), {});
+  opens(own, id(1));
+  note(other, 'From the blog');
+  assert.deepEqual((await helper('send', id(1))).items.map((i) => i.id).sort(), ['notes:' + other, 'notes:' + web]);
+  fs.rmSync(path.join(other, '.hostnote.md'));
+  console.log("ok   the one server this session started opens without a list, wherever it is, and its notes can be sent");
+
+  panes({ [id(1)]: agent('codex', shop), [id(4)]: agent('claude', shop, { tab: 'window:4' }), [id(5)]: agent('claude', web, { tab: 'window:5' }) });
+  const { child: next, text: hiddenPort } = await serveHidden(web, id(4));
+  const pids = (await promisify(execFile)('pgrep', ['-g', String(next.pid)])).stdout.trim().split('\n').filter((p) => p !== String(next.pid));
+  assert.equal(pids.length, 1);
+  // Only whether the name shows: never print what ps -E returns.
+  assert.ok(!(await promisify(execFile)('ps', ['-Eww', '-o', 'command=', '-p', pids[0]])).stdout.includes('REX_BLOCK='));
+  assert.deepEqual(await helper('annotate', id(4)), {});
+  opens(Number(hiddenPort), id(4));
+  console.log('ok   a server that hides its environment is found by the command that started it');
+
+  await sleep(1100);   // ps counts whole seconds
+  const newer = await serve(api, 'text/html', id(1));
+  const { text: noted } = await run(other, [path.join(here, 'hostnote.mjs'), String(own)]);
+  const list = (await helper('annotate', id(1))).items;
+  assert.deepEqual(list.slice(0, 2).map((i) => [i.id, i.detail]), [['port:' + newer, 'This session'], ['port:' + own, 'This session']]);
+  assert.deepEqual(list.slice(2, 5).map((i) => i.id).sort(), [site, docs, Number(hiddenPort)].map((p) => 'port:' + p).sort());
+  assert.ok(list.slice(2).every((i) => i.detail !== 'This session'));
+  assert.equal('http://localhost:' + list[5].id.slice(7), /notes at (\S+)/.exec(noted)[1]);
+  assert.deepEqual(calls(), []);
+  console.log("ok   several of this session's make a list: they come first, newest first, and so do their hostnotes");
+
+  await promisify(execFile)('git', ['init', '-q', shop]);
+  const byFolder = (await helper('annotate', id(5))).items.filter((i) => i.id.startsWith('port:'));
+  assert.deepEqual(byFolder.map((i) => i.id), [...[site, docs, Number(hiddenPort)].sort((a, b) => a - b), newer].map((p) => 'port:' + p));
+  assert.ok(byFolder.every((i) => !i.detail));
+  assert.deepEqual(calls(), []);
+  console.log("ok   a session with no server gets the project's, its own folder first");
 
   withBrowser(false);
   await helper('annotate', id(1), 'port:' + site);

@@ -86,8 +86,8 @@ Type what you want changed and tap **Save**. The mark and comment share one line
 
 Rex is a terminal for coding agents. The plugin adds two commands to its command palette.
 
-- **Annotate Localhost…** opens your dev server with notes in a pane beside your agent. With several servers in the project, or none, it shows a list, with the hostnotes already running and their open notes. Closing the pane stops the hostnote it started
-- **Send Notes to Agent** asks the agent in the tab to act on the project's open notes. It works from the browser pane too. With several agents in the tab, it asks which one
+- **Annotate Localhost…** opens your dev server with notes in a pane beside your agent: the one started from that agent's pane, by you or by the agent, even when the project runs others. If none was, it looks at the project's servers. When there are several, or none, it shows a list, this session's servers first, with the hostnotes already running and their open notes. Closing the pane stops the hostnote it started
+- **Send Notes to Agent** asks the agent in the tab to act on the open notes of the project and of the servers its session started. It works from the browser pane too. With several agents in the tab, it asks which one
 
 Both send to the pane: the request is typed into the conversation it shows, only when the agent is idle and its prompt is empty.
 
