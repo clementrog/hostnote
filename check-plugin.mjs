@@ -57,8 +57,8 @@ const env = { HOME: dir, PATH: [bin, '/usr/bin', '/bin', '/usr/sbin'].join(':') 
 const helper = async (...args) => JSON.parse((await promisify(execFile)(process.execPath, [path.join(here, 'plugin.mjs'), ...args], { env })).stdout);
 
 // A program in its own folder and process group, as in a pane. Resolves with the first thing it prints.
-const run = (cwd, args, pane) => new Promise((resolve, reject) => {
-  const child = spawn(process.execPath, args, { cwd, env: pane ? { ...env, REX_BLOCK: pane } : env, detached: true, stdio: ['ignore', 'pipe', 'inherit'] });
+const run = (cwd, args, pane, bin = process.execPath) => new Promise((resolve, reject) => {
+  const child = spawn(bin, args, { cwd, env: pane ? { ...env, REX_BLOCK: pane } : env, detached: true, stdio: ['ignore', 'pipe', 'inherit'] });
   children.push(child);
   child.stdout.once('data', (d) => resolve({ child, text: String(d) }));
   child.once('exit', (code) => reject(new Error('exited with ' + code)));
@@ -120,12 +120,15 @@ try {
   // The project now has two servers of nobody's. The agent's own is in another folder.
   const opens = (port, pane) => assert.deepEqual(calls().map((c) => c.slice(-3)), [['pane', pane, String(port)]]);
   const own = await serve(other, 'text/html', id(1));
+  const looked = path.join(dir, 'agent-browser');
+  fs.symlinkSync(process.execPath, looked);
+  await run(other, ['-e', server('text/html')], id(1), looked);
   assert.deepEqual(await helper('annotate', id(1)), {});
   opens(own, id(1));
   note(other, 'From the blog');
   assert.deepEqual((await helper('send', id(1))).items.map((i) => i.id).sort(), ['notes:' + other, 'notes:' + web]);
   fs.rmSync(path.join(other, '.hostnote.md'));
-  console.log("ok   the one server this session started opens without a list, wherever it is, and its notes can be sent");
+  console.log("ok   the one server this session started opens without a list, wherever it is, and its notes can be sent; Terminal Browser's helper does not count");
 
   panes({ [id(1)]: agent('codex', shop), [id(4)]: agent('claude', shop, { tab: 'window:4' }), [id(5)]: agent('claude', web, { tab: 'window:5' }) });
   const { child: next, text: hiddenPort } = await serveHidden(web, id(4));

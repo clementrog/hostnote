@@ -23,6 +23,8 @@ const get = (port, page) => fetch(`http://localhost:${port}${page}`, { redirect:
 
 // `node …/hostnote 3000 --tailnet`, or this file's own pane.
 const HOSTNOTE = /\/(?:hostnote(?:\.mjs)?(?: --tailnet)?|plugin\.mjs pane \S+) (\d+)(?: --tailnet)?$/;
+// What Terminal Browser leaves running once an agent has looked at a page. It answers with a page too.
+const HELPER = /^\S*\/agent-browser[\w.-]*(?: |$)/;
 
 // The processes that listen on TCP: their ports, folder, age in seconds and, for a hostnote, the port it shows.
 // `mine`: started from this pane, by the person or the agent.
@@ -55,6 +57,7 @@ async function listeners(pane) {
   }
   for (const line of commands.split('\n')) {
     const [, pid, command] = /^\s*(\d+) (.*)$/.exec(line) ?? [];
+    if (HELPER.test(command)) found.delete(pid);
     const shows = HOSTNOTE.exec(command)?.[1];
     if (shows && found.has(pid)) found.get(pid).shows = Number(shows);
   }
