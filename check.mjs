@@ -18,8 +18,9 @@ const serverOnly = process.argv.includes('--server-only');
 const skipped = [];
 const project = path.join(out, 'project');
 fs.mkdirSync(project, { recursive: true });
-// GitHub's machines are slower: longer waits there.
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms * (process.env.CI ? 4 : 1)));
+// GitHub's machines are slower: longer waits there, by 2 seconds at most, as a wait for a timer of the page needs no more.
+const moment = (ms) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms) => moment(ms + (process.env.CI ? Math.min(3 * ms, 2000) : 0));
 let failed = 0, chromeFailure;
 async function check(name, fn) {
   try { await fn(); console.log(`ok   ${name}`); } catch (e) {
@@ -709,6 +710,8 @@ else {
       waiting.set(id, (d) => (d.error ? fail(new Error(method + ': ' + d.error.message)) : done(d.result)));
       ws.send(JSON.stringify({ id, method, params }));
     });
+    // Both named each time: GitHub's Macs ask for reduced motion.
+    const media = (scheme, motion = 'no-preference') => send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }, { name: 'prefers-reduced-motion', value: motion }] });
     const js = async (expr) => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result.value;
     // r is the layer, or the note box's page for what is in a card or in the field.
     const boxed = (expr) => /\.(card|field) [.t]|['.](edit|error|reply'\)\.textContent)/.test(expr) && !/\.list|\.row/.test(expr);
@@ -748,7 +751,7 @@ else {
     await send('Runtime.enable');
     await send('Emulation.setScrollbarsHidden', { hidden: true }); // one check shows them; the --hide-scrollbars flag would not let it
     await send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 700, deviceScaleFactor: 2, mobile: false });
-    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+    await media('light');
     await send('Page.navigate', { url: base + '/' });
     // The first load of a fresh Chrome can be slow (on CI).
     for (let i = 0; i < 100 && !(await js(`!!document.querySelector('hostnote-layer')?.shadowRoot.querySelector('.mark')`)); i++) await sleep(100);
@@ -797,13 +800,13 @@ else {
       assert.equal(await layer(`r.querySelector('.card .text')?.textContent`), 'this whole block feels heavy');
     });
     await check('the page turning dark turns the card light and back, with no DOM change', async () => {
-      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+      await media('dark');
       await sleep(400);
       await shot('dark.png');
       assert.equal(await cardBg(), 'rgb(255, 255, 255)');
       assert.equal(await layer(`getComputedStyle(r.querySelector('.card .text')).color`), 'rgb(29, 29, 31)');
       assert.ok(await layer(`r.querySelector('.mark').classList.contains('on-dark')`), 'dark-page amber');
-      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+      await media('light');
       await sleep(400);
       assert.equal(await cardBg(), 'rgb(30, 30, 30)');
     });
@@ -1028,11 +1031,11 @@ else {
       await sleep(150);
       assert.equal(await addBtn(), null, 'out of view');
       await js('scrollTo(0, 0)');
-      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+      await media('dark');
       await sleep(400);
       assert.equal((await addBtn()).bg, 'rgb(255, 255, 255)');
       await shot('add-dark.png');
-      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+      await media('light');
       await click(700, 600);
       await sleep(150);
       assert.equal(await js('getSelection().isCollapsed'), true);
@@ -1141,10 +1144,10 @@ else {
       await sleep(50);
       assert.deepEqual((await shown('.insert')).slice(1), [500, 3, 80]);
       await shot('add-pick.png');
-      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+      await media('dark');
       await sleep(400);
       await shot('add-pick-dark.png');
-      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+      await media('light');
       await click(225, 540);
       assert.equal(await layer(`r.querySelector('.field textarea').placeholder`), 'What should go here?');
       assert.ok(await layer(`!!r.querySelector('.insert')`), 'the line stays while typing');
@@ -1223,7 +1226,7 @@ else {
           await narrow(width);
           await away();
           await over('.new');
-          await sleep(100);
+          await moment(100); // as short on every machine
           assert.equal(await tipText(), null, 'not at once');
           await sleep(400);
           assert.deepEqual(await tipText(), ['New note', 'C']);
@@ -1258,12 +1261,12 @@ else {
         await sleep(450);
         await away();
         assert.equal(await tipText(), null, 'leaving');
-        await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
+        await media('dark', 'reduce');
         await over('.new');
         await sleep(450);
         assert.deepEqual(await layer(`(() => { const c = getComputedStyle(r.querySelector('.tip.on')); return [c.backgroundColor, c.transitionProperty, c.translate]; })()`), ['rgb(255, 255, 255)', 'none', '0px']);
       } finally {
-        await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+        await media('light');
         await narrow(1000);
         await away();
       }
@@ -1319,14 +1322,14 @@ else {
         assert.ok(closing > 0.6, 'and stay while it closes over them');
         await sleep(250);
         assert.equal(await layer(`r.querySelector('.modes')`), null);
-        await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+        await media('light', 'reduce');
         await click(...plus);
         assert.deepEqual(await layer(`r.querySelector('.modes').getAnimations({ subtree: true }).map((a) => a.transitionProperty)`), ['opacity'], 'a fade only');
         await key('Escape', 'Escape');
       } finally {
         await send('Animation.setPlaybackRate', { playbackRate: 1 });
         await send('Animation.disable');
-        await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+        await media('light');
         await sleep(300);
       }
       await key('KeyO', 'o');
@@ -1346,10 +1349,10 @@ else {
     const openList = async () => { await key('Escape', 'Escape'); await click(...await centre(`r.querySelector('.pill')`)); await sleep(100); };
     const inBoth = async (name) => {
       await shot(name + '.png');
-      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+      await media('dark');
       await sleep(400);
       await shot(name + '-dark.png');
-      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+      await media('light');
       await sleep(400);
     };
     await check('replies on disk, and a line gone, show on the page within a second, no reload: green, blue, grey', async () => {
