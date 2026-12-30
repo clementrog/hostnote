@@ -84,7 +84,6 @@
     .tools .new, .tools .send { flex: none; font-weight: 600; }
     .tools .new { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 34px; padding: 0 11px; }
     .tools .new svg { width: 13px; height: 13px; }
-    .tools .pill { overflow: hidden; }
     .tools .send { min-width: 84px; margin-left: 4px; } /* as wide whatever it says */
     .tools .send, .modes .choices button[aria-pressed=true] { color: #fff6e2; background: #2b1a02 linear-gradient(180deg, #432a08, #291800); box-shadow: inset 0 1px 1px rgba(255,226,160,.45), 0 1px 0 rgba(255,244,214,.6); }
     .tools button:focus-visible, .modes button:focus-visible { outline-color: #2f1e04 !important; outline-offset: 1px; }
@@ -123,7 +122,7 @@
     @media (prefers-reduced-motion: reduce) {
       .modes { opacity: 0; transition: opacity 130ms ease; }
       .modes.on { opacity: 1; transition: opacity 130ms ease; }
-      .modes *, .tools * { transition: none !important; animation: none !important; }
+      .modes *, .tools *, .glass::after { transition: none !important; animation: none !important; }
       .modes .shape, .modes .glass, .modes .choices { clip-path: none; }
       .modes .cancel svg { translate: 0 0; rotate: 45deg; }
     }
