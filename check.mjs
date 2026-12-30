@@ -2328,7 +2328,7 @@ else {
         same(button + ' unseen');
         // Uncovered just before the click.
         await style('opacity: 1;');
-        await sleep(150);
+        await moment(150);
         await click(x, y);
         await sleep(300);
         same(button + ' seen too late');
