@@ -83,7 +83,10 @@ async function inspect(block, queue, picked) {
   const thread = picked ? undefined : await conversation(agent, fg.pid, queue);
   if (thread === null) return null;
   const identity = JSON.stringify([session, pane.owner, fg.pid, fg.user_id, fg.name, fg.path, fg.cwd, app, thread]);
-  const ready = records.every(r => r.state === 'idle' || r.state === 'done' || (queue && agent === 'codex' && r.state === 'working'));
+  // The agent's own state only. Claude Code adds a record for each program it left running, such as the dev server,
+  // and a hook may add its own, such as one that says it is the person's turn.
+  const ready = (!root || ['idle', 'done', queue && agent === 'codex' && 'working'].includes(root.state)) &&
+    !records.some(r => r.state === 'blocked' && (r.effective_app || r.app) === app);
   return { agent, identity, ready, thread, call, executable: fg.path };
 }
 

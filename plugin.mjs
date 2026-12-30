@@ -22,7 +22,7 @@ const short = (dir) => (inside(os.homedir(), dir) ? '~' + dir.slice(os.homedir()
 const get = (port, page) => fetch(`http://localhost:${port}${page}`, { redirect: 'manual', signal: AbortSignal.timeout(1500) });
 
 // `node …/hostnote 3000 --tailnet`, or this file's own pane.
-const HOSTNOTE = /\/(?:hostnote(?:\.mjs)?(?: --tailnet)?|plugin\.mjs pane \S+) (\d+)(?: --tailnet)?$/;
+const HOSTNOTE = /[\/ ](?:hostnote(?:\.mjs)?(?: --tailnet)?|plugin\.mjs pane \S+) (\d+)(?: --tailnet)?$/;
 // What Terminal Browser leaves running once an agent has looked at a page. It answers with a page too.
 const HELPER = /^\S*\/agent-browser[\w.-]*(?: |$)/;
 

@@ -45,7 +45,7 @@ function command(tool, args) {
   const owner = { pid, name };
   switch (args[0]) {
     case 'process': return { foreground: owner };
-    case 'program_status': return { records: app ? [{ app, owner: pane.owner || owner, state: sent.length && pane.after || status }] : [] };
+    case 'program_status': return { records: app ? [{ app, owner: pane.owner || owner, state: sent.length && pane.after || status }, ...(pane.more || [])] : [] };
     case 'modes': return { modes: [{ name: 'bracketed_paste', set: true }] };
     case 'format': return { id: 7, total: 2000000, content: 'old text' };
     case 'blob_read': {
@@ -205,6 +205,17 @@ try {
     pane = { name: 'claude', app: 'claude-code', ...change };
     assert.equal((await claude.send()).ok, false);
     assert.deepEqual(sent, [paste]);
+  }
+  // A permission asked by one of its own agents is Claude's to wait for. A dev server left running or a hook's mark is not.
+  sent.length = 0;
+  pane = { name: 'claude', app: 'claude-code', more: [{ id: 'a1', app: 'claude-code', state: 'blocked' }] };
+  assert.equal((await claude.send()).busy, true);
+  assert.deepEqual(sent, []);
+  for (const status of ['idle', 'done']) {
+    sent.length = 0;
+    pane = { name: 'claude', app: 'claude-code', status, more: [{ id: 'b1', app: 'claude-code', state: 'working' }, { id: 'you', app: 'turn-signal', state: 'blocked' }] };
+    assert.equal((await claude.send()).ok, true);
+    assert.deepEqual(sent, [paste, '\r']);
   }
   sent.length = 0;
   pane = { name: 'claude', app: 'claude-code' };

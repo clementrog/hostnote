@@ -89,7 +89,7 @@ try {
   console.log('ok   one dev server in the folder opens beside the agent; an API and another project do not count');
 
   // The review an agent started itself, then the plugin's own beside it.
-  const { text: started } = await run(web, [path.join(here, 'hostnote.mjs'), String(site)]);
+  const { text: started } = await run(here, ['hostnote.mjs', String(site)]);
   const first = /notes at (\S+)/.exec(started)[1];
   assert.deepEqual(await helper('annotate', id(1)), {});
   assert.equal(calls().length, 1);
