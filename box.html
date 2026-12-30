@@ -57,7 +57,6 @@
 /* shared */
 const box = document.querySelector('main');
 const add = (tag, cls, parent, text = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = text; parent.append(e); return e; };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- The private link: its secret goes to the server, which remembers the device, then on to the page ----
 
@@ -284,9 +283,8 @@ async function run(request) {
   if (input) input.readOnly = true;
   const old = box.querySelector('.error');
   if (old) old.textContent = '';
-  for (let i = 0; !mine.note && !mine.place && view === mine && i < 200; i++) await sleep(5); // Return came before the place
   const seen = await sure();
-  const res = seen && view === mine && (mine.note || mine.place) ? await request() : null;
+  const res = seen && view === mine ? await request() : null;
   const got = await res?.json().catch(() => null);
   saving = false;
   say({ busy: false });
@@ -310,7 +308,7 @@ async function run(request) {
 
 async function save() {
   const { note, answering, input } = view, typed = plain(input.value);
-  if (saving) return;
+  if (saving || (!note && !view.place)) return; // Return before the place is here: it must be seen first
   if (!typed || (note && !answering && typed === note.note)) return cancel();
   const text = answering ? `${note.note} · Question: ${replyOf(note)} · Answer: ${typed}` : typed;
   const saved = await run(() => (note ? call('PATCH', '/notes/' + note.id, { body: { note: text }, etag: note.etag }) : call('POST', '/notes', { body: { ...view.place, note: text } })));
@@ -414,7 +412,8 @@ else {
       return;
     }
     if (['Tab', 'Shift', 'Alt', 'Meta', 'Control', 'CapsLock'].includes(e.key)) return;
-    if (plainKey) e.preventDefault();
+    if (!plainKey || e.repeat) return;
+    e.preventDefault();
     say({ key }); // the page's keys work from here too
   }, true);
   for (const type of ['dragover', 'drop']) addEventListener(type, (e) => e.preventDefault());

@@ -188,7 +188,8 @@ export function store(file) {
     remove(id, expected, onlyDone = false) {
       const { lines, i, error } = target(id, expected);
       if (error) return { error };
-      if (onlyDone && !DONE.test(parseLine(known.get(id) ?? removed.get(id)).reply || '')) return { error: 403 };
+      // By its line as it is now: one rewritten by hand may hold new words, whatever its last reply was.
+      if (onlyDone && !DONE.test(parseLine(lines[i] ?? '')?.reply || '')) return { error: 403 };
       if (i >= 0) { lines.splice(i, 1); fs.writeFileSync(file, lines.join('\n')); }
       known.delete(id);
       removed.delete(id);

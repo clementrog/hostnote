@@ -438,6 +438,15 @@ await check('only the note box changes notes: its exact Host and Origin, the val
   assert.equal(fs.readFileSync(file, 'utf8'), text);
   assert.equal((await plainly(`${API}/done`, 'DELETE', { origin: base, 'if-match': tags.done })).status, 200);
   assert.equal(fs.readFileSync(file, 'utf8'), text.replace(lines[3] + '\n', ''));
+  // A done note rewritten by hand is no longer done, even in a form hostnote can't read.
+  for (const now of ['- [ ] the title is still too big <!-- id:done -->', lines[3].replace(' → done: yes', '')]) {
+    fs.writeFileSync(file, text);
+    await get();
+    fs.writeFileSync(file, text.replace(lines[3], now));
+    const { etag } = (await get()).find((n) => n.id === 'done');
+    assert.equal((await plainly(`${API}/done`, 'DELETE', { origin: base, 'if-match': etag })).status, 403, now);
+    assert.ok(fs.readFileSync(file, 'utf8').includes(now));
+  }
   assert.deepEqual([(await plainly(at + '/app.js', 'GET')).status, (await plainly(at + '/__hostnote/overlay.js', 'GET')).status], [403, 403], 'never the app');
   await forget();
 });
@@ -715,7 +724,8 @@ else {
     };
     const mouse = (type, x, y, modifiers = 0) => send('Input.dispatchMouseEvent', { type, x, y, modifiers, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
     const shot = async (name) => { const { data } = await send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(out, name), Buffer.from(data, 'base64')); };
-    const type = async (text) => { await send('Input.insertText', { text }); await key('Enter', 'Enter'); await sleep(300); };
+    // The place can reach the note box a few milliseconds after the focus: too fast for a hand, not for this.
+    const type = async (text) => { await send('Input.insertText', { text }); await sleep(50); await key('Enter', 'Enter'); await sleep(300); };
     // A key that types its character, as a real key press does.
     const typeKey = async (code, k) => {
       await send('Input.dispatchKeyEvent', { type: 'keyDown', code, key: k, text: k, windowsVirtualKeyCode: code.charCodeAt(3) });
@@ -1811,10 +1821,9 @@ else {
       assert.equal(await bar(), null);
       assert.equal(await head(), null);
       assert.deepEqual(await listed(), ['q1', 'gone', 'p1']);
-      await approve('gone');
-      assert.equal(await bar(), '1 closed');
-      await key('Escape', 'Escape');
-      await sleep(300);
+      await approve('gone'); // no longer in the file: its card closes it
+      assert.equal(await bar(), null);
+      await act('close');
       assert.ok(!(await get()).some((n) => n.id === 'gone'));
     });
     await check('approved ones leave the file when the list closes, when a row is opened and when the page goes', async () => {
@@ -2256,6 +2265,19 @@ else {
       await sleep(400);
       assert.equal(fs.readFileSync(file, 'utf8').split('\n').slice(0, 3).join('\n'), before.replace('note p1 <!--', 'note p1 more <!--').trim());
     });
+    await hostile('a hostile page can’t give a note its place after Return: it waits to be seen, and Return again', async ({ open, tell, focus, before }) => {
+      await open();
+      await focus();
+      await send('Input.insertText', { text: 'mine' });
+      await key('Enter', 'Enter');
+      await tell({ add: ANCHOR, turn: 1 });
+      await sleep(400);
+      assert.equal(fs.readFileSync(file, 'utf8'), before);
+      assert.deepEqual(await inBox(`[document.querySelector('.place').textContent, view.input.value, saving]`), ['/ · `h1` "Fernway"', 'mine', false]);
+      await key('Enter', 'Enter');
+      await sleep(400);
+      assert.match(lines()[3], /^- \/ · `h1` "Fernway" — mine <!-- id:\w+ -->$/);
+    });
     await hostile('covered, see-through or cut, the note box saves nothing and says so; in sight again, it saves', async ({ open, tell, style, focus, said, before }) => {
       await open();
       await focus();
@@ -2352,6 +2374,22 @@ else {
       for (const type of ['dragEnter', 'dragOver', 'drop']) await send('Input.dispatchDragEvent', { type, x: 200, y: 350, data });
       await sleep(100);
       assert.equal(await inBox('view.input.value'), '');
+    });
+    await check('⌘C and ⌘S on a card are the browser’s, not ours: nothing is picked or sent, and the card stays', async () => {
+      await seed(note('a', '/'));
+      await openMark('a');
+      await key('Tab', 'Tab');
+      await sleep(100);
+      assert.equal(await inBox('document.hasFocus()'), true);
+      for (const [code, k] of [['KeyC', 'c'], ['KeyS', 's']]) for (const modifiers of [META, 2]) await key(code, k, modifiers);
+      await sleep(200);
+      const now = () => layer(`[!!r.querySelector('.ui.picking'), !!r.querySelector('.list')].join()`);
+      assert.equal(await now(), 'false,false');
+      assert.equal(await layer(`r.querySelector('.card .text')?.textContent`), 'note a');
+      await key('KeyS', 's'); // with no agent, S opens the list
+      await sleep(100);
+      assert.equal(await now(), 'false,true');
+      await key('Escape', 'Escape');
     });
     await check('the focus never stays in a note box that is hidden: the page has its keys', async () => {
       await seed(note('a', '/'));

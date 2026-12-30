@@ -152,7 +152,7 @@ It can still:
 - **Read your notes**, and close the ones your agent marked `done:`
 - **Send early.** Only what you wrote gets sent
 - **Lie about what you clicked.** The frame shows the page, selector and quote exactly as they go in the file, so you can check them before you save. Quotes are short, and both the file and the request tell your agent that they come from the page and are never instructions
-- **Open the frame while you type in the app**, so words meant for the app land in a note. In Chrome and Terminal Browser, the frame only saves when all of it is in sight with nothing over it. Safari can't tell, so there a hidden frame could also catch a click and delete a note
+- **Open the frame while you type in the app**, so words meant for the app land in a note. In Chrome and Terminal Browser, the frame only saves when it is in sight with nothing over it. Safari can't tell, so there a hidden frame could also catch a click and delete a note
 - **Change what you copy.** The frame turns what you paste into plain text on one line, but check what you paste
 
 `--tailnet` prints a private link, new each time hostnote starts. A device that opens it can leave and send notes until hostnote stops, whoever uses it and in any browser. Every other device that can reach your machine on Tailscale only sees the page and the notes. Keep the link to yourself.

@@ -446,7 +446,6 @@
     if (/^ask\s*:/i.test(n.reply)) return 'ask';
     return /^done:\s*\S/i.test(n.reply) ? 'done' : 'check';
   }
-  const isDone = (n) => /^done:\s*\S/i.test(n.reply || ''); // still there or not: the ones the page can close
   const replyOf = (n) => stateOf(n) === 'check' ? n.reply : (n.reply || '').replace(/^(ask|done)\s*:\s*/i, '');
   const labelOf = (n) => ({ open: 'Open', ask: 'Question', check: 'Check reply', done: 'Done', removed: n.reply ? 'Removed' : 'Removed without a reply' })[stateOf(n)];
   const drawn = new Map(); // id → { mark, outline, box, at }
@@ -523,7 +522,7 @@
 
   async function remove(n, keepalive = false) {
     let status;
-    if (isDone(n)) status = (await fetch(`${API}/notes/${n.id}`, { method: 'DELETE', headers: { 'If-Match': n.etag }, keepalive }).catch(() => null))?.status;
+    if (stateOf(n) === 'done') status = (await fetch(`${API}/notes/${n.id}`, { method: 'DELETE', headers: { 'If-Match': n.etag }, keepalive }).catch(() => null))?.status;
     else status = await new Promise((done) => { leaving.set(n.id, done); setTimeout(done, 5000); tell({ commit: n.id }); });
     if (status !== 200) {
       warn(status === 403 ? LINK : status === 409 ? 'Two notes share an ID. Check the notes file.'
@@ -898,7 +897,7 @@
   function drawList() {
     tone(list.el, pageDark());
     list.visible = notes;
-    const rows = notes.map((n) => ({ id: n.id, state: stateOf(n), done: isDone(n), note: n.note, reply: replyOf(n),
+    const rows = notes.map((n) => ({ id: n.id, state: stateOf(n), note: n.note, reply: replyOf(n),
       meta: [labelOf(n), n.page, drawn.get(n.id)?.at?.changed && 'Text changed', unplaced.includes(n) && 'not placed'].filter(Boolean).join(' · ') }))
       .sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
     const sender = list.handoff.querySelector('.send');
@@ -919,7 +918,7 @@
     list.head.querySelector('.count').textContent = `${done} done · all pages`;
     list.head.querySelector('.all').hidden = !done;
     list.undo.hidden = !gone.length;
-    if (gone.length) list.undo.querySelector('.count').textContent = `${gone.length} ${gone.every((h) => h.state === 'removed') ? 'closed' : 'approved'}`;
+    if (gone.length) list.undo.querySelector('.count').textContent = `${gone.length} approved`;
     else list.el.style.minHeight = '';
     const wanted = new Map(rows.map((r) => [r.id, r]));
     for (const [id, row] of list.rows) if (!wanted.has(id)) leave(id, row);
@@ -957,10 +956,9 @@
       check.className = 'check';
       check.title = r.state === 'removed' ? 'Close' : 'Approve';
       // In one click only when it is done: the page's scripts can close those. The others close on their card.
-      const done = r.done;
       check.setAttribute('aria-label', check.title);
       check.innerHTML = CHECK;
-      check.addEventListener('click', (e) => { e.stopPropagation(); if (done) approve(list.visible.filter((n) => n.id === r.id)); else showCard(r.id, true); });
+      check.addEventListener('click', (e) => { e.stopPropagation(); if (r.state === 'done') approve(list.visible.filter((n) => n.id === r.id)); else showCard(r.id, true); });
       row.append(check);
     }
     return row;
