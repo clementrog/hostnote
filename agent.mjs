@@ -137,8 +137,10 @@ async function promptMatches({ agent, call, working }, expected) {
     if (working) {
       // Right above the prompt: "✻ Crunched for 3s" once the turn is over, a spinner until then. Only a note written
       // while it rests may follow, "※ recap: …" or "∷ Compacted while idle", and a hint on the right: "◐ medium · /effort".
-      const above = screen.trimEnd().split('\n').slice(0, rules.at(-2) - lines.length)
-        .map(l => /^ {20}/.test(l) ? '' : l.trim()).join('\n');
+      const rows = screen.trimEnd().split('\n').slice(0, rules.at(-2) - lines.length);
+      // Scrolled up, it shows an older turn.
+      if (/Jump to bottom|\d new messages?\b/.test(rows.findLast(l => l.trim()))) return false;
+      const above = rows.map(l => /^ {20}/.test(l) ? '' : l.trim()).join('\n');
       const last = above.trimEnd().split(/\n{2,}/).findLast(p => !/^[※∷] /.test(p));
       if (!/^[·✢✳✶✻✽*] \S+ for \d+[hms]\b/.test(last) || /\besc to\b/.test(lines.slice(rules.at(-1)).join(' '))) return false;
     }

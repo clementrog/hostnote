@@ -214,7 +214,8 @@ try {
   // While that server runs, Claude Code itself says it works. Its screen says if its turn is over. Lines from 2.1.358.
   const over = '⏺ Shall I go on?\n\n✻ Crunched for 14m 18s · done 8:27 PM · 2 shells\n  still running\n\n\n';
   const spinner = '⏺ Ran it.\n\n✻ Crunched for 3s\n\n❯ And now?\n\n✻ Spinning… (19s · ↓ 2.0k tokens)\n  ⎿  Tip: Use /memory\n\n';
-  for (const change of [{ above: spinner }, { above: '⏺ Shall I go on?\n\n' }, { above: over, foot: '⏵⏵ auto mode on · esc to interrupt' }, { above: over, draft: 'unfinished' }]) {
+  for (const change of [{ above: spinner }, { above: '⏺ Shall I go on?\n\n' }, { above: over, foot: '⏵⏵ auto mode on · esc to interrupt' }, { above: over, draft: 'unfinished' },
+    ...['       Jump to bottom ↓', ' '.repeat(30) + '1 new message · fn+↓ to scroll', '❯ Read  Jump to bottom ↓ ix. In'].map(l => ({ above: over.trimEnd() + '\n' + l + '\n\n' }))]) {
     sent.length = 0;
     pane = { name: 'claude', app: 'claude-code', status: 'working', ...change };
     assert.equal((await claude.send()).busy, true);
