@@ -85,13 +85,15 @@ async function inspect(block, queue, picked) {
   const identity = JSON.stringify([session, pane.owner, fg.pid, fg.user_id, fg.name, fg.path, fg.cwd, app, thread]);
   // The agent's own state only. Claude Code adds a record for each program it left running, such as the dev server,
   // and a hook may add its own, such as one that says it is the person's turn.
-  const ready = (!root || ['idle', 'done', queue && agent === 'codex' && 'working'].includes(root.state)) &&
+  // Claude Code also says it works for as long as such a program runs. Its screen then shows if its turn is over.
+  const working = agent === 'claude' && root.state === 'working';
+  const ready = (!root || working || ['idle', 'done', queue && agent === 'codex' && 'working'].includes(root.state)) &&
     !records.some(r => r.state === 'blocked' && (r.effective_app || r.app) === app);
-  return { agent, identity, ready, thread, call, executable: fg.path };
+  return { agent, identity, ready, working, thread, call, executable: fg.path };
 }
 
 // Only the foot of the screen matters. Skip the scrollback, which may be many megabytes.
-async function promptMatches({ agent, call }, expected) {
+async function promptMatches({ agent, call, working }, expected) {
   const { content, id, total } = await call('format', { trim: true, max_bytes: 8192 });
   let screen = content;
   if (id != null) {
@@ -132,6 +134,14 @@ async function promptMatches({ agent, call }, expected) {
     const rules = lines.flatMap((l, i) => /^─{20,}$/.test(l) ? [i] : []);
     if (rules.length < 2 || rules.at(-1) < lines.length - 4) return false;
     box = lines.slice(rules.at(-2) + 1, rules.at(-1));
+    if (working) {
+      // Right above the prompt: "✻ Crunched for 3s" once the turn is over, a spinner until then. Only a note written
+      // while it rests may follow, "※ recap: …" or "∷ Compacted while idle", and a hint on the right: "◐ medium · /effort".
+      const above = screen.trimEnd().split('\n').slice(0, rules.at(-2) - lines.length)
+        .map(l => /^ {20}/.test(l) ? '' : l.trim()).join('\n');
+      const last = above.trimEnd().split(/\n{2,}/).findLast(p => !/^[※∷] /.test(p));
+      if (!/^[·✢✳✶✻✽*] \S+ for \d+[hms]\b/.test(last) || /\besc to\b/.test(lines.slice(rules.at(-1)).join(' '))) return false;
+    }
     if (agent === 'agy') {
       const mode = /^(?:\? for shortcuts\s+)?(auto|plan) · Gemini .+ · \w+$/.exec(lines.at(-1))?.[1];
       if (!mode || rules.at(-1) !== lines.length - 2) return false;
@@ -177,7 +187,7 @@ export async function connectAgent(folder, picked) {
     if (queue) return { ok: true, current };
     const { modes } = await current.call('modes');
     if (!modes.some(m => m.name === 'bracketed_paste' && m.set === true) || !await promptMatches(current, '')) {
-      return fail(`Check that ${label} has an empty prompt.`, true);
+      return fail(current.working ? `${label} is busy or waiting for you.` : `Check that ${label} has an empty prompt.`, true);
     }
     return { ok: true, current };
   }

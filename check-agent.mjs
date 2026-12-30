@@ -53,7 +53,7 @@ function command(tool, args) {
       const rule = '─'.repeat(120);
       const text = sent.length ? sent[0].slice(6, -6) + (pane.extra || '') : pane.draft || '';
       const wrapped = text.length > 118 ? text.slice(0, 118) + '\n  ' + text.slice(118) : text;
-      let data = rule + '\n❯\u00a0' + wrapped + '\n' + rule + '\n  ? for shortcuts';
+      let data = (pane.above || '') + rule + '\n❯\u00a0' + wrapped + '\n' + rule + '\n  ' + (pane.foot || '? for shortcuts');
       if (name === 'codex' && pane.framed) {
         // Codex 0.177.3, at 80 columns and at 56.
         const [status, hint] = pane.narrow ? ['·\n  master', ''] : ['· master', ' · ? for shortcuts'];
@@ -211,9 +211,18 @@ try {
   pane = { name: 'claude', app: 'claude-code', more: [{ id: 'a1', app: 'claude-code', state: 'blocked' }] };
   assert.equal((await claude.send()).busy, true);
   assert.deepEqual(sent, []);
-  for (const status of ['idle', 'done']) {
+  // While that server runs, Claude Code itself says it works. Its screen says if its turn is over. Lines from 2.1.358.
+  const over = '⏺ Shall I go on?\n\n✻ Crunched for 14m 18s · done 8:27 PM · 2 shells\n  still running\n\n\n';
+  const spinner = '⏺ Ran it.\n\n✻ Crunched for 3s\n\n❯ And now?\n\n✻ Spinning… (19s · ↓ 2.0k tokens)\n  ⎿  Tip: Use /memory\n\n';
+  for (const change of [{ above: spinner }, { above: '⏺ Shall I go on?\n\n' }, { above: over, foot: '⏵⏵ auto mode on · esc to interrupt' }, { above: over, draft: 'unfinished' }]) {
     sent.length = 0;
-    pane = { name: 'claude', app: 'claude-code', status, more: [{ id: 'b1', app: 'claude-code', state: 'working' }, { id: 'you', app: 'turn-signal', state: 'blocked' }] };
+    pane = { name: 'claude', app: 'claude-code', status: 'working', ...change };
+    assert.equal((await claude.send()).busy, true);
+    assert.deepEqual(sent, []);
+  }
+  for (const [status, above] of [['idle'], ['done'], ['working', over], ['working', over + '※ recap: The header is done.\n  Next: the footer.\n\n' + ' '.repeat(60) + '◐ medium · /effort\n']]) {
+    sent.length = 0;
+    pane = { name: 'claude', app: 'claude-code', status, above, more: [{ id: 'b1', app: 'claude-code', state: 'working' }, { id: 'you', app: 'turn-signal', state: 'blocked' }] };
     assert.equal((await claude.send()).ok, true);
     assert.deepEqual(sent, [paste, '\r']);
   }
