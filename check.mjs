@@ -1591,7 +1591,9 @@ else {
       }
     });
     await check('Send and S send at once and say so; a busy session is waited for, across a reload; a failure says why, with Copy request', async () => {
-      const toolbar = () => layer(`(() => { const s = r.querySelector('.tools .send'); return s.offsetWidth ? s.textContent : null; })()`);
+      const toolbar = () => layer(`(() => { const s = r.querySelector('.tools .send'); return s.offsetWidth ? s.getAttribute('aria-label').replace(' to Claude Code', '') : null; })()`);
+      // Which of its icons show: the plane, the ring, the tick.
+      const icons = () => layer(`[...r.querySelectorAll('.tools .send svg')].filter((i) => getComputedStyle(i).opacity === '1').map((i) => i.getAttribute('class')).join()`);
       const line = () => layer(`(() => { const f = r.querySelector('.failed'); return f && f.offsetWidth ? f.querySelector('.count').textContent : null; })()`);
       const spy = () => js(`window.__s = []; addEventListener('keydown', (e) => window.__s.push(e.key))`);
       // No session: no button, and S opens the list, where Copy request is.
@@ -1611,9 +1613,10 @@ else {
         const [x, y] = await centre(`r.querySelector('.tools .send')`);
         await mouse('mouseMoved', x, y);
         await sleep(450);
-        assert.deepEqual(await middle(), ['To Claude Code', true], 'centred');
+        assert.deepEqual(await middle(), ['Send', true], 'centred');
         await click(x, y);
         await until(toolbar, 'Sent');
+        await until(icons, 'tick');
         assert.equal(agent.sent, 1, 'a click on Send');
         await until(toolbar, 'Send');
         await key('KeyS', 's');
@@ -1637,6 +1640,7 @@ else {
         await mouse('mouseMoved', ...await centre(`r.querySelector('.tools .send')`));
         await sleep(450);
         assert.equal((await middle())[0], 'Sends when Claude Code is free');
+        assert.equal(await icons(), 'plane,ring');
         await send('Page.reload');
         await sleep(900);
         assert.equal(await toolbar(), 'Waiting', 'across a reload');
@@ -2448,7 +2452,7 @@ else {
           await sleep(200);
           assert.match(await warned(), /own security policy blocks the note box\. Allow http:\/\/127\.0\.0\.1:4\d{4} in its frame-src/);
           assert.equal(await layer(`r.querySelector('.field')`), null);
-          assert.equal(await layer(`r.querySelector('.tools .send').textContent`), 'Send');
+          assert.equal(await layer(`r.querySelector('.tools .send').ariaLabel.split(' to ')[0]`), 'Send');
           await key('Escape', 'Escape');
           await layer(`(r.querySelector('.warning') || {}).textContent = ''`);
         }

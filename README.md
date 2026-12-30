@@ -119,9 +119,9 @@ Use **Answer** on a blue question. Saving puts your request, the question and yo
 
 ### Send open notes to your agent
 
-Ask the session you want to work with to start hostnote. In a Rex pane, hostnote can recognize Codex, Claude Code, Grok and agy. Choose **Send** next to the count, or press S. The request goes to that session straight away, with no confirmation, and the button says **Sent**. It asks the session to read `.hostnote.md` and act on the open notes of every page. On a phone, open the count to find Send.
+Ask the session you want to work with to start hostnote. In a Rex pane, hostnote can recognize Codex, Claude Code, Grok and agy. Press the paper plane next to the count, or S. The request goes to that session straight away, with no confirmation, and the plane turns into a check. It asks the session to read `.hostnote.md` and act on the open notes of every page.
 
-If the agent is busy, the button says **Waiting** and hostnote sends the request when it is free, for up to 10 minutes. Press **Waiting** to cancel. The wait goes on if you reload the page, and ends when you stop hostnote.
+If the agent is busy, a ring turns around the plane and hostnote sends the request when it is free, for up to 10 minutes. Press it again to cancel. The wait goes on if you reload the page, and ends when you stop hostnote.
 
 For Codex and Claude Code, hostnote checks the conversation. For Grok and agy, it can only check that the original terminal process is still running. If you switch conversations in that process, restart hostnote from the conversation you want to use.
 
