@@ -1139,7 +1139,7 @@
       hideCard();
       agent &&= { ...agent, state: undefined };
       draw();
-      warn(refused ? `This page’s own security policy blocks the note box. Allow ${boxAt} in its frame-src.` : `The note box did not load from ${boxAt}.`);
+      warn(refused ? `This page’s own security policy blocks the note box. Allow ${boxAt} in its frame-src.` : `The note box did not load from ${boxAt}. On another computer, start hostnote with --tailnet and open its private link.`);
     }, refused ? 0 : 3000);
   }
   holder.addEventListener('mouseenter', cancelHide);
