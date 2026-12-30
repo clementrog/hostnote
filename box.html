@@ -101,6 +101,7 @@ let notes = []; // from this server, never from the page
 let view = null; // a new note { place, input } or a note { note, quote, input and answering while it is written }
 let saving = false, held = null; // a key pressed meanwhile, for the page
 let toWrite = null; // the note to open for writing, once its text is here
+let later = null; // what the page asked to show during a change: it asks once, so it is shown after
 let turn = 0, asked = 0; // the page's count of what it opened, sent back with a size
 const approved = new Map(); // id → etag, approved here and not deleted yet: the page can only close done notes
 const say = (m) => port?.postMessage(m);
@@ -182,6 +183,7 @@ function blank() {
 
 function openNew(m) {
   if (writing()) return;
+  later = null;
   const place = fromPage(m.add);
   if (!place) return say({ close: true, warn: 'hostnote can’t name this place in a note. Try the element around it.' });
   if (view.note) blank();
@@ -194,7 +196,8 @@ function openNew(m) {
 }
 
 async function openNote(m) {
-  if (writing() || saving) return;
+  if (saving) return void (later = m);
+  if (writing()) return;
   const mine = ++asked;
   if (m.edit) toWrite = m.show;
   let n = notes.find((x) => x.id === m.show);
@@ -288,6 +291,7 @@ async function run(request) {
   const got = await res?.json().catch(() => null);
   saving = false;
   say({ busy: false });
+  setTimeout(() => { const m = later; later = null; if (m) openNote(m); }); // once the change is dealt with
   if (view !== mine) return null; // closed meanwhile
   if (input) input.readOnly = false;
   if (res?.ok && got) return got;
@@ -370,7 +374,7 @@ function hear(m) {
     document.documentElement.style.setProperty('--context', Math.max(20, Math.min(m.look.room * .3, (m.look.room - 116) / 2)) + 'px');
     size();
   }
-  if (m.hide) blank();
+  if (m.hide) { later = null; blank(); }
   if (m.add) openNew(m);
   if (m.show) openNote(m);
   if (m.undo) approved.clear();

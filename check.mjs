@@ -2005,7 +2005,10 @@ else {
         assert.match(await layer(`r.querySelector('.error').textContent`), /Not saved.*changed/);
         await act('reopen');
         assert.deepEqual(lines(), [latest]);
+        // On a slow machine, the page asks for the newer version while the box is still busy.
+        await inBox(`(() => { const Real = window.__sight = IntersectionObserver; window.IntersectionObserver = class extends Real { constructor(does, options) { super((e) => setTimeout(does, 200, e), options); } }; })()`);
         await act('close');
+        await inBox('window.IntersectionObserver = __sight');
         assert.deepEqual(lines(), [latest]);
         assert.match(await layer(`r.querySelector('.warning').textContent`), /changed/);
         assert.match(await layer(`r.querySelector('.reply').textContent`), /newer reply/);
