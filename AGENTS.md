@@ -25,6 +25,6 @@ Hostnote is a dependency-free local CLI for reviewing a running web page. It sav
 - Only the note box (`box.html`, a frame on a second port) adds, edits, answers, reopens, deletes or puts back a note, or sends. The page's origin reads, and closes notes whose reply is `→ done`. Never give it more, and never pass it the note box's `x-hostnote` value or the private link's secret
 - What the page gives to a note goes through `fromPage`, in the box and again on the server. The box shows the line's place exactly as it is written
 - With `--tailnet`, a device writes and sends only once it has opened the private link. The server remembers its Tailscale address, never a header or a cookie
-- Known limits, accepted: the page can send early, misreport what was clicked, or open the box while someone types in the app. Safari can't tell when the box is covered. Keep the README's "Is it safe?" true to all of this
+- Known limits, accepted: the page can send early, misreport what was clicked, or open the box while someone types in the app. Safari and Firefox can't tell when the box is covered. Keep the README's "Is it safe?" true to all of this
 - `/send` takes no body and no option. The text of the request and the session are fixed on the server, and a send that may have arrived is never retried by itself
 - Test on a real iPhone before claiming iPhone support
