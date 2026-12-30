@@ -50,7 +50,7 @@
     .holder iframe { display: block; width: 100%; border: 0; }
     .dot { display: inline-block; flex: none; width: 8px; height: 8px; margin-right: 6px; border-radius: 4px; background: var(--lit); }
     .hint button { display: flex; align-items: center; gap: 5px; padding: 4px; border-radius: 4px; font-size: 12px; line-height: 14px; color: var(--text2); cursor: pointer; }
-    .hint button:hover, .modes button:hover { color: var(--text); background: var(--sep); }
+    .hint button:hover { color: var(--text); background: var(--sep); }
     button:focus-visible { outline: 2px solid var(--lit) !important; }
     .hint.warning { z-index: 4; max-width: calc(100vw - 16px); color: var(--text); white-space: normal; }
     .add { position: fixed; z-index: 2; display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: var(--bg); color: var(--text);
@@ -65,36 +65,57 @@
     .hint button { display: inline-flex; margin-left: 8px; pointer-events: auto; }
     .hint b { color: var(--text); font-weight: 600; }
     .hint .cancel svg { rotate: 45deg; }
+    /* The toolbar and the tools it opens into: one piece of amber glass, so that nobody takes them for the page's own
+       buttons. Its tint keeps the words readable over anything, and it throws its light on the page. */
+    .tools, .modes { --text: #2f1e04; --sep: rgba(110,60,0,.22); --press: rgba(120,66,0,.13); --amber: linear-gradient(180deg, rgba(255,214,122,.78), rgba(250,172,30,.82));
+      --light: 0 22px 34px -10px rgba(240,146,0,.62), 0 6px 12px -3px rgba(120,62,0,.3); color: var(--text); pointer-events: auto; }
+    .tools.on-dark, .modes.on-dark { --amber: linear-gradient(180deg, rgba(255,216,128,.95), rgba(251,176,38,.95)); --light: 0 20px 44px -8px rgba(245,155,10,.5), 0 4px 10px -2px rgba(0,0,0,.6); }
+    .glass { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; background: var(--amber); -webkit-backdrop-filter: blur(8px) saturate(1.6); backdrop-filter: blur(8px) saturate(1.6); }
+    .glass.lens { backdrop-filter: blur(4px) var(--lens) saturate(1.6); }
+    .glass::before, .glass::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+    .glass::before { box-shadow: inset 0 0 0 .5px rgba(150,86,0,.38), inset 0 1.5px 1px #fffcf0, inset 1px 0 1px -.5px #fffcf0, inset 0 -1px 1px rgba(255,240,200,.7),
+      inset 0 -11px 12px -9px rgba(255,238,170,.95), inset 0 8px 8px -6px rgba(255,246,220,.75); }
+    .glass::after { opacity: 0; background: radial-gradient(70px 44px at var(--x, 50%) var(--y, 0), rgba(255,255,255,.6), transparent 70%); transition: opacity 200ms ease; } /* a gleam under the mouse */
     /* Never wider than the panel of tools, which opens over it. */
-    .tools { position: fixed; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); max-width: min(372px, calc(100vw - 24px)); display: flex; align-items: center; gap: 5px; }
-    .tools button { padding: 4px 10px; border-radius: 14px; background: var(--bg); color: var(--text); font-size: 12px; pointer-events: auto; text-align: center; white-space: nowrap; }
+    .tools { position: fixed; right: max(24px, env(safe-area-inset-right)); bottom: max(24px, env(safe-area-inset-bottom)); max-width: min(372px, calc(100vw - 48px)); display: flex; align-items: center; gap: 2px;
+      padding: 5px; border-radius: 22px; box-shadow: var(--light); }
+    .tools button { position: relative; height: 34px; padding: 0 12px; border-radius: 17px; font-size: 13px; line-height: 34px; text-align: center; white-space: nowrap; transition: background-color 120ms ease, scale 120ms ease; }
+    .tools button:active, .modes button:active { scale: .96; }
     .tools .new, .tools .send { flex: none; font-weight: 600; }
-    .tools .new { display: flex; align-items: center; justify-content: center; gap: 4px; }
-    .tools .new svg { margin: 2px 0; }
-    .tools .send { min-width: 80px; } /* as wide whatever it says */
-    .tools[inert] { visibility: hidden; transition: visibility 0s 120ms; } /* once the panel covers it */
-    .tools .pill { background: #f7c566; color: #372509; }
-    .tools button:hover { box-shadow: inset 0 0 0 1px currentColor; }
-    .panel { position: fixed; z-index: 3; right: 12px; bottom: var(--above-tools, 44px); display: flex; flex-direction: column; width: 400px; max-width: calc(100vw - 24px); max-height: min(560px, calc(100vh - var(--above-tools, 44px) - 12px));
+    .tools .new { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 34px; padding: 0 11px; }
+    .tools .new svg { width: 13px; height: 13px; }
+    .tools .pill { overflow: hidden; }
+    .tools .send { min-width: 84px; margin-left: 4px; } /* as wide whatever it says */
+    .tools .send, .modes .choices button[aria-pressed=true] { color: #fff6e2; background: #2b1a02 linear-gradient(180deg, #432a08, #291800); box-shadow: inset 0 1px 1px rgba(255,226,160,.45), 0 1px 0 rgba(255,244,214,.6); }
+    .tools button:focus-visible, .modes button:focus-visible { outline-color: #2f1e04 !important; outline-offset: 1px; }
+    @media (hover: hover) {
+      .tools:hover .glass::after, .modes:hover .glass::after { opacity: 1; }
+      .tools button:not(.send):hover, .modes button:not([aria-pressed=true]):hover { background: var(--press); }
+      .tools .send:hover { background-image: none; }
+    }
+    .tools.sent .glass::after { opacity: 1; background: linear-gradient(105deg, transparent 35%, rgba(255,255,255,.85) 50%, transparent 65%) no-repeat 0 0 / 200% 100%; animation: gleam 700ms cubic-bezier(.23,1,.32,1) both; }
+    @keyframes gleam { from { background-position: 150% 0; } to { background-position: -50% 0; } }
+    @media (prefers-reduced-transparency: reduce) { .tools, .modes { --amber: #fbc65c !important; } }
+    .tools.under { opacity: 0; } /* the panel starts and ends as it. Not hidden: the + takes a press while the panel closes */
+    .panel { position: fixed; z-index: 3; right: 24px; bottom: var(--above-tools, 44px); display: flex; flex-direction: column; width: 400px; max-width: calc(100vw - 48px); max-height: min(560px, calc(100vh - var(--above-tools, 44px) - 12px));
       overflow: hidden; background: var(--bg); color: var(--text); border: 1px solid var(--sep); border-radius: 8px;
       box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); pointer-events: auto; }
-    /* The + opens into this panel: .shape starts as the button and uncovers the tools as it grows, the + turns into the ×
+    /* The + opens into this panel: .shape starts as the toolbar and uncovers the tools as it grows, the + turns into the ×
        and leads them out. All of it is inside .shape, so nothing is ever drawn ahead of it. .on opens and .back closes,
        from wherever the other one was. */
-    .modes { position: fixed; z-index: 3; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); width: 372px; max-width: calc(100vw - 24px);
-      border-radius: 16px; color: var(--text); pointer-events: auto; }
-    .modes.on { box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); transition: box-shadow 60ms ease 140ms; }
-    .modes .shape { display: flex; padding: 3px; border: 1px solid var(--sep); border-radius: inherit; background: var(--bg); clip-path: var(--button); }
-    .modes.on .shape { clip-path: inset(0 round 16px); transition: clip-path 200ms cubic-bezier(.23,1,.32,1); }
-    .modes.back .shape { transition: clip-path 130ms cubic-bezier(.23,1,.32,1); }
+    .modes { position: fixed; z-index: 3; right: max(24px, env(safe-area-inset-right)); bottom: max(24px, env(safe-area-inset-bottom)); width: 372px; max-width: calc(100vw - 48px); border-radius: 22px; }
+    .modes.on { box-shadow: var(--light); transition: box-shadow 60ms ease 140ms; }
+    .modes .shape { position: relative; display: flex; padding: 5px; border-radius: inherit; }
+    .modes .shape, .modes .glass { clip-path: var(--button); } /* the glass on its own: in .shape it could not see the page, to blur it */
+    .modes.on .shape, .modes.on .glass { clip-path: inset(0 round 22px); transition: clip-path 200ms cubic-bezier(.23,1,.32,1); }
+    .modes.back .shape, .modes.back .glass { transition: clip-path 130ms cubic-bezier(.23,1,.32,1); }
     .modes .choices { position: relative; display: flex; flex: 1; min-width: 0; padding-right: 4px; clip-path: inset(-4px var(--tools) -4px -4px); } /* up to the +, as it goes */
     .modes.on .choices { clip-path: inset(-4px); transition: clip-path 200ms cubic-bezier(.23,1,.32,1); }
     .modes.back .choices { transition: clip-path 130ms cubic-bezier(.23,1,.32,1); }
     .modes .choices::after { content: ''; position: absolute; right: 0; top: 10px; bottom: 10px; width: 1px; background: var(--sep); }
-    .modes button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 52px; gap: 4px; border-radius: 12px; font-size: 12px; }
+    .modes button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 52px; gap: 4px; border-radius: 17px; font-size: 12px; }
     .modes .choices button { flex: 1 1 0; min-width: 0; }
     .modes .choices svg { width: 20px; height: 20px; }
-    .modes .choices button[aria-pressed=true] { background: #f7c566; color: #372509; }
     .modes .cancel { flex: none; width: 40px; margin-left: 4px; }
     .modes .cancel svg { translate: var(--plus); pointer-events: none; }
     .modes.on .cancel svg { translate: 0 0; rotate: 45deg; transition: translate 200ms cubic-bezier(.23,1,.32,1), rotate 200ms cubic-bezier(.23,1,.32,1); }
@@ -102,10 +123,11 @@
     @media (prefers-reduced-motion: reduce) {
       .modes { opacity: 0; transition: opacity 130ms ease; }
       .modes.on { opacity: 1; transition: opacity 130ms ease; }
-      .modes * { transition: none !important; }
-      .modes .shape, .modes .choices { clip-path: none; }
+      .modes *, .tools * { transition: none !important; animation: none !important; }
+      .modes .shape, .modes .glass, .modes .choices { clip-path: none; }
       .modes .cancel svg { translate: 0 0; rotate: 45deg; }
     }
+    @media (max-width: 420px) { .tools { right: 12px; max-width: calc(100vw - 24px); } .panel { right: 12px; max-width: calc(100vw - 24px); } .modes { right: 6px; max-width: calc(100vw - 12px); } .modes .choices button { font-size: 11px; } .modes .cancel { width: 30px; } }
     .notice { width: 220px; }
     .tip { position: fixed; z-index: 5; display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 8px); padding: 4px 5px 4px 9px; background: var(--bg); color: var(--text);
       border: 1px solid var(--sep); border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); font-size: 12px; line-height: 16px; white-space: nowrap; pointer-events: none;
@@ -150,11 +172,13 @@
     @media (pointer: coarse) {
       .tools button, .add, .hint button, .panel .bar button { min-width: 44px; min-height: 44px; font-size: 14px; justify-content: center; }
       .tools .pill { font-size: 13px; }
-      .tools .new { font-size: 16px; border-radius: 22px; }
+      .tools { border-radius: 27px; }
+      .tools button { border-radius: 22px; line-height: 44px; }
+      .tools .new { font-size: 16px; }
       .tools .send { min-width: 88px; }
       .tools .send:not([data-now]) { display: none; }
       .modes { right: max(6px, env(safe-area-inset-right)); max-width: calc(100vw - 12px); }
-      .modes .shape { padding: 1px; }
+      .modes .shape { padding: 3px; }
       .modes .choices { padding-right: 2px; }
       .modes .cancel { width: 44px; margin-left: 0; }
       .add span { display: none; }
@@ -693,7 +717,36 @@
     place(tip, Math.max(4, Math.min(at.left + (at.width - w) / 2, viewWidth() - w - 4)), top - tip.offsetHeight - 6);
   }
 
+  // The glass under some buttons. Near its rim the page bends, as through a lens. The bend is drawn with plain fills and
+  // a blur, which no page policy can block. Only Chromium bends what is behind: elsewhere it is frosted.
+  function glass(parent, bends) {
+    const g = div('glass', parent);
+    parent.addEventListener('pointermove', (e) => {
+      const r = g.getBoundingClientRect();
+      g.style.setProperty('--x', e.clientX - r.left + 'px');
+      g.style.setProperty('--y', e.clientY - r.top + 'px');
+    });
+    if (!bends || !/ Chrome\//.test(navigator.userAgent)) return;
+    const lens = document.createElement('div');
+    lens.style.cssText = 'position: absolute; width: 0; height: 0; overflow: hidden;';
+    ui.append(lens);
+    new ResizeObserver(() => {
+      const w = g.offsetWidth, h = g.offsetHeight, rim = 9;
+      if (!w) return;
+      // Red: how far to the side each point of the page is taken from. Green: up or down. 128: from where it is.
+      const fills = [[128, 128, 0, 0, w, h], [128, 255, 0, 0, w, rim], [128, 0, 0, h - rim, w, rim], [255, 128, 0, 0, 14, h], [0, 128, w - 14, 0, 14, h]]
+        .map(([r, up, x, y, width, height], i) => `<feFlood flood-color="rgb(${r},${up},128)" x="${x}" y="${y}" width="${width}" height="${height}" result="f${i}"/>`);
+      lens.innerHTML = `<svg><filter id="lens" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x="0" y="0" width="${w}" height="${h}" color-interpolation-filters="sRGB">${fills.join('')}
+        <feMerge>${fills.map((_, i) => `<feMergeNode in="f${i}"/>`).join('')}</feMerge><feGaussianBlur stdDeviation="3" result="soft"/>
+        <feMerge result="map"><feMergeNode in="f0"/><feMergeNode in="soft"/></feMerge>
+        <feDisplacementMap in="SourceGraphic" in2="map" scale="40" xChannelSelector="R" yChannelSelector="G"/></filter></svg>`;
+      g.style.setProperty('--lens', 'url(#lens)');
+      g.classList.add('lens');
+    }).observe(g);
+  }
+
   const tools = div('tools');
+  glass(tools, true);
   const create = button('new', PLUS + '<span>Note</span>', tools, () => setPick('note', true));
   create.setAttribute('aria-label', 'New note');
   tooltip(create, () => (notes.length ? 'New note' : 'Press'), 'C');
@@ -704,6 +757,7 @@
     clearTimeout(closing);
     if (!modes) {
       modes = div('modes');
+      glass(modes);
       const shape = div('shape', modes);
       const choices = div('choices', shape);
       for (const [mode, [label, , how]] of Object.entries(HINTS)) {
@@ -718,17 +772,18 @@
     }
     modes.inert = false;
     tools.inert = true;
+    tools.classList.add('under');
     modes.classList.remove('back');
     modes.classList.add('on');
   }
 
   // Where the + is in the panel, for its shape, its tools and its ×.
   function aimModes() {
-    const from = create.getBoundingClientRect(), to = modes.getBoundingClientRect();
+    const from = tools.getBoundingClientRect(), to = modes.getBoundingClientRect();
     const plus = create.firstChild.getBoundingClientRect(), x = modes.querySelector('.cancel').getBoundingClientRect();
-    // 20px more: gone just before the shape is the button, with no stray letter beside the +.
-    modes.style.setProperty('--tools', modes.querySelector('.choices').getBoundingClientRect().right - from.left + 20 + 'px');
-    modes.style.setProperty('--button', `inset(${from.top - to.top}px ${to.right - from.right}px ${to.bottom - from.bottom}px ${from.left - to.left}px round ${getComputedStyle(create).borderRadius})`);
+    // 20px more: gone just before the shape is the toolbar, with no stray letter beside the +.
+    modes.style.setProperty('--tools', modes.querySelector('.choices').getBoundingClientRect().right - plus.left + 20 + 'px');
+    modes.style.setProperty('--button', `inset(${from.top - to.top}px ${to.right - from.right}px ${to.bottom - from.bottom}px ${from.left - to.left}px round ${getComputedStyle(tools).borderRadius})`);
     modes.style.setProperty('--plus', `${plus.left + plus.width / 2 - x.left - x.width / 2}px ${plus.top + plus.height / 2 - x.top - x.height / 2}px`);
   }
 
@@ -737,7 +792,7 @@
     clearTimeout(closing);
     if (!modes) return;
     tools.inert = false;
-    if (now) { modes.remove(); modes = null; return; }
+    if (now) { modes.remove(); modes = null; tools.classList.remove('under'); return; }
     aimModes();
     modes.inert = true;
     modes.classList.replace('on', 'back');
@@ -768,7 +823,10 @@
       pill = null;
       if (!waiting().length) closeList();
     } else {
-      if (!pill) pill = button('pill', '', tools, () => { if (list) closeList(); else showList(); });
+      if (!pill) {
+        pill = button('pill', '', tools, () => { if (list) closeList(); else showList(); });
+        send.before(pill);
+      }
       const labels = { ask: 'question', done: 'done', open: 'open', check: 'to check', removed: 'removed' };
       pill.textContent = Object.entries(labels).map(([state, name]) => {
         const count = notes.filter((n) => stateOf(n) === state).length;
@@ -838,6 +896,7 @@
   function drawSend(b) {
     const now = SENDING[agent?.state];
     b.toggleAttribute('data-now', !!now);
+    if (b === send) tools.classList.toggle('sent', agent?.state === 'sent');
     if (b.textContent !== (now || b.dataset.text)) b.textContent = now || b.dataset.text;
   }
 
