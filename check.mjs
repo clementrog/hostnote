@@ -1682,7 +1682,7 @@ else {
         // One line in a narrow pane, whatever the count.
         const many = (n, tail) => Array.from({ length: n }, (_, i) => note(`m${n}x${i}`, '/', tail));
         await narrow(316);
-        const toolbarBox = () => layer(`(() => { const t = r.querySelector('.tools'), b = t.getBoundingClientRect(); return { left: b.left, right: b.right, over: t.scrollWidth - t.clientWidth, height: r.querySelector('.pill').offsetHeight }; })()`);
+        const toolbarBox = () => layer(`(() => { const t = r.querySelector('.tools'), b = t.getBoundingClientRect(); return { left: b.left, right: b.right, over: t.scrollWidth - t.clientWidth, height: (() => { const text = document.createRange(); text.selectNodeContents(r.querySelector('.pill')); return text.getBoundingClientRect().height; })() }; })()`);
         const fill = async (...l) => { write(...l); await sleep(900); };
         await fill(note('a', '/'), ...many(2, DONE));
         const short = await toolbarBox();
