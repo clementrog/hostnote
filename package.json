@@ -15,7 +15,8 @@
   "files": [
     "hostnote.mjs",
     "agent.mjs",
-    "overlay.js"
+    "overlay.js",
+    "box.html"
   ],
   "scripts": {
     "test": "node check.mjs"

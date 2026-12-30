@@ -98,7 +98,9 @@ try {
   assert.notEqual(second, first);
   assert.equal((await (await fetch(first + '/__hostnote/agent')).json()), null);
   assert.equal((await (await fetch(second + '/__hostnote/agent')).json()).label, 'Codex');
-  await fetch(first + '/__hostnote/notes', { method: 'POST', body: JSON.stringify({ kind: 'element', page: '/', selector: 'h1', text: 'Hi', note: 'Shared' }) });
+  const origin = (await fetch(first + '/__hostnote/notes')).headers.get('hostnote-box'); // where its note box is
+  const start = /"run":"([\w-]+)"/.exec(await (await fetch(origin)).text())[1];
+  await fetch(origin + '/notes', { method: 'POST', headers: { origin, 'x-hostnote': start }, body: JSON.stringify({ kind: 'element', page: '/', selector: 'h1', text: 'Hi', note: 'Shared' }) });
   assert.equal((await (await fetch(second + '/__hostnote/notes')).json())[0].note, 'Shared');
   console.log('ok   a hostnote tied elsewhere is left alone: a new one, tied to this agent, shares its notes');
 

@@ -104,7 +104,7 @@ async function devServers(all, folder, cwd) {
     .sort((a, b) => b.mine - a.mine || (a.mine && a.age - b.age) || away(a) - away(b) || a.port - b.port);
 }
 
-// A hostnote has a second port, for confirming a send. Only the first one answers with notes.
+// A hostnote has a second port, for its note box. Only the first one answers with notes here.
 async function running(all) {
   const found = await Promise.all(all.filter((p) => p.shows).flatMap((p) => [...p.ports].map(async (port) => {
     try {

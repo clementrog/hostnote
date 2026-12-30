@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hostnote</title>
+<!-- The note box, in a frame over the page and on an origin of its own: the page's scripts can open, move and hide it,
+     never write in it or press its buttons. Opened as a page, it is where the private link arrives. -->
+<style nonce="{{nonce}}">
+  :root { --mark: rgba(245,173,26,.50); --lit: rgba(245,163,13,.90); --bg: #1e1e1e; --sep: rgba(255,255,255,.12); --text: #f2f2f2; --text2: #a0a0a0; }
+  .on-dark { --mark: rgba(250,194,71,.55); --lit: rgba(255,199,77,.95); --bg: #fff; --sep: rgba(0,0,0,.1); --text: #1d1d1f; --text2: #6e6e73; }
+  [data-state=done] { --mark: rgba(22,163,74,.55); --lit: rgba(22,150,70,.95); }
+  [data-state=ask] { --mark: rgba(37,99,235,.60); --lit: rgba(45,110,245,.95); }
+  [data-state=removed] { --mark: rgba(110,110,118,.55); --lit: rgba(120,120,128,.95); }
+  .on-dark [data-state=done] { --mark: rgba(74,222,128,.55); --lit: rgba(74,222,128,.95); }
+  .on-dark [data-state=ask] { --mark: rgba(96,165,250,.65); --lit: rgba(96,165,250,.95); }
+  .on-dark [data-state=removed] { --mark: rgba(170,170,178,.55); --lit: rgba(180,180,188,.95); }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html { overflow: hidden; background: var(--bg); }
+  body { margin: 0; color: var(--text); font: 16px/24px system-ui, -apple-system, sans-serif; }
+  /* The least it takes to be seen: cut down to less, it saves nothing. */
+  main { position: relative; display: flex; flex-direction: column; min-width: 240px; min-height: 100px; max-height: 100vh; padding: 12px 16px; background: var(--bg); }
+  .card { padding: 12px 16px 8px 18px; }
+  .card::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; background: var(--mark); }
+  textarea { display: block; width: 100%; margin: 0; padding: 0; border: 0; outline: 0; resize: none; background: none; font: inherit; color: var(--text); }
+  textarea::placeholder { color: var(--text2); }
+  .text, textarea { min-height: 72px; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .text { cursor: text; }
+  [data-state=removed] .text { cursor: default; }
+  .place { flex: none; min-height: 18px; max-height: 90px; margin-bottom: 6px; overflow: auto; font-size: 13px; line-height: 18px; color: var(--text2); overflow-wrap: anywhere; }
+  .place + textarea { min-height: 48px; } /* with the line above it, as tall as a note's text */
+  .quote, .reply { flex: none; max-height: var(--context); margin-top: 6px; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text2); }
+  .quote { margin: 0 0 6px; font-size: 13px; line-height: 18px; }
+  .answering .reply { margin: 0 0 10px; }
+  .reply b { color: var(--text); font-weight: 600; }
+  .dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 4px; background: var(--lit); }
+  .acts, .controls { display: flex; flex: none; justify-content: flex-end; align-items: center; gap: 4px; margin: 3px -5px 0 0; }
+  button { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 5px; padding: 4px; border-radius: 4px; font-size: 12px; line-height: 14px; color: var(--text2); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  button:hover { color: var(--text); background: var(--sep); }
+  button:focus-visible, .text:focus-visible { outline: 2px solid var(--lit); }
+  .controls button { padding: 6px 10px; }
+  .save, .answer { font-weight: 600; color: var(--text); }
+  .save { background: var(--sep); }
+  .error { margin-right: auto; font-size: 12px; line-height: 16px; }
+  svg { display: block; }
+  .landing { padding: 40px 24px; font-size: 17px; }
+  @media (pointer: coarse) {
+    button { justify-content: center; min-width: 44px; min-height: 44px; font-size: 14px; }
+    .text, textarea, .place + textarea { min-height: 32px; }
+    .acts { justify-content: space-between; }
+    .acts svg { display: none; }
+    .acts .del svg { display: block; width: 18px; height: 18px; }
+  }
+</style>
+<main></main>
+<script nonce="{{nonce}}">
+/* shared */
+const box = document.querySelector('main');
+const add = (tag, cls, parent, text = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = text; parent.append(e); return e; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---- The private link: its secret goes to the server, which remembers the device, then on to the page ----
+
+async function arrive() {
+  const [, secret, path = '/'] = /^#([\w-]+)(\/.*)?$/.exec(location.hash) || [];
+  const say = (text) => { box.replaceChildren(); add('div', 'landing', box, text); };
+  if (!secret) return say(`This is hostnote’s note box. The page is at ${CONFIG.page}`);
+  const bring = (url, mode) => fetch(url, { method: 'POST', body: secret, mode, signal: AbortSignal.timeout(mode ? 1000 : 5000) });
+  const res = await bring('/key').catch(() => null);
+  if (!res?.ok) return say(res ? 'This link is from an earlier start of hostnote. Use the one it printed last.' : 'No answer from hostnote. Try the link again.');
+  await Promise.allSettled(CONFIG.keys.map((url) => bring(url, 'no-cors')));
+  const to = new URL(path, CONFIG.page);
+  location.replace(to.origin === CONFIG.page ? to : CONFIG.page);
+}
+
+// ---- Seen --------------------------------------------------------------------------------------
+
+// All of the box is on screen and, where the browser can tell (Chromium), with nothing over it.
+const SIGHT = { trackVisibility: true, delay: 100, threshold: [0, .5, .9, 1] };
+const inSight = (entries) => entries.at(-1).isVisible !== false && entries.at(-1).intersectionRatio >= .9;
+let seenAt = Infinity, shownAt = 0; // since when it is in sight, and since when it shows this version of this note
+const watcher = new IntersectionObserver((entries) => { seenAt = inSight(entries) ? Math.min(seenAt, performance.now()) : Infinity; }, SIGHT);
+let resting = 0, openedAt = 0;
+function watch(on) {
+  clearTimeout(resting);
+  resting = 0;
+  watcher.disconnect();
+  seenAt = Infinity;
+  if (on) watcher.observe(box);
+}
+const sure = () => new Promise((done) => { // asked anew after each press: an earlier answer may be stale
+  const end = (yes) => { look.disconnect(); clearTimeout(timer); done(yes); };
+  const look = new IntersectionObserver((entries) => { if (inSight(entries)) end(true); }, SIGHT);
+  const timer = setTimeout(end, 1500, false);
+  look.observe(box);
+});
+
+// ---- What the box shows ------------------------------------------------------------------------
+
+let port = null; // to the page
+let notes = []; // from this server, never from the page
+let view = null; // a new note { place, input } or a note { note, quote, input and answering while it is written }
+let saving = false, held = null; // a key pressed meanwhile, for the page
+let toWrite = null; // the note to open for writing, once its text is here
+let turn = 0, asked = 0; // the page's count of what it opened, sent back with a size
+const approved = new Map(); // id → etag, approved here and not deleted yet: the page can only close done notes
+const say = (m) => port?.postMessage(m);
+
+const stateOf = (n) => (n.removed ? 'removed' : n.reply == null ? 'open' : /^ask\s*:/i.test(n.reply) ? 'ask' : /^done:\s*\S/i.test(n.reply) ? 'done' : 'check');
+const replyOf = (n) => (stateOf(n) === 'check' ? n.reply : (n.reply || '').replace(/^(ask|done)\s*:\s*/i, ''));
+const labelOf = (n) => ({ ask: 'Question', check: 'Check reply', done: 'Done', removed: n.reply ? 'Removed' : 'Removed without a reply' })[stateOf(n)];
+const icon = (path) => `<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+const ICONS = {
+  del: icon('M1.5 3.5h11M5 3.5v-2h4v2M2.8 3.5l.6 9h7.2l.6-9M5.6 6v4M8.4 6v4'),
+  close: icon('M2 7.5l3.5 3.5L12 3.5'),
+  reopen: icon('M2.2 2v3.3h3.3M2.5 5.2A5 5 0 1 1 2 8'),
+  back: icon('M5 2.5L2 5.5l3 3M2 5.5h6.5a3.2 3.2 0 0 1 0 6.4H6'),
+};
+const PLACEHOLDERS = { layout: 'What should change here?', add: 'What should go here?' };
+const coarse = () => matchMedia('(pointer: coarse)').matches;
+
+function size() {
+  const { input } = view, top = input?.scrollTop;
+  box.style.maxHeight = 'none';
+  if (input) { input.style.height = '0'; input.style.height = input.scrollHeight + 'px'; }
+  say({ size: box.offsetHeight, turn });
+  box.style.maxHeight = '';
+  if (input) input.scrollTop = top;
+}
+
+function button(cls, label, parent, does) {
+  const b = Object.assign(add('button', cls, parent), { title: label, ariaLabel: label, innerHTML: ICONS[cls] || '' });
+  if (cls !== 'del') b.append(label);
+  b.addEventListener('mousedown', (e) => e.preventDefault()); // an open field keeps its focus, and what is typed in it
+  b.addEventListener('click', (e) => { if (e.isTrusted) does(); });
+}
+
+// A button that changes a note does nothing until that note, in this version, has been in sight for a moment.
+const change = (does) => () => { if (performance.now() - Math.max(seenAt, shownAt) > 300) does(); };
+
+// One line of text, which wraps and grows. Return saves, Escape or a click elsewhere cancels.
+function writeIn(value, placeholder) {
+  const input = add('textarea', 'edit', box);
+  Object.assign(input, { rows: 1, spellcheck: true, value, placeholder });
+  input.addEventListener('paste', (e) => {
+    e.preventDefault();
+    if (input.readOnly) return;
+    input.setRangeText(String(e.clipboardData?.getData('text') ?? '').replace(/\s*[\r\n]+\s*/g, ' ').replace(HIDDEN, ''), input.selectionStart, input.selectionEnd, 'end');
+    size();
+  });
+  input.addEventListener('input', size);
+  input.addEventListener('blur', (e) => {
+    // Moving to a button or dismissing the touch keyboard keeps the draft.
+    if (view.input === input && writing() && !input.readOnly && !box.contains(e.relatedTarget) && !coarse()) cancel();
+  });
+  return input;
+}
+
+function controls() {
+  const bar = add('div', 'controls', box);
+  add('div', 'error', bar).setAttribute('role', 'alert');
+  button('cancel', 'Cancel', bar, cancel);
+  button('save', 'Save', bar, save);
+  return bar;
+}
+
+// From here on the page can't change what is written on: only close it, and what was typed goes with it.
+const writing = () => !!(view.place || (view.note && view.input));
+
+// An empty new note, there before the page asks: the first letters may come before the place does.
+function blank() {
+  asked++;
+  toWrite = null;
+  watch(false);
+  view = {};
+  box.className = 'field';
+  box.dataset.state = '';
+  box.replaceChildren();
+  add('div', 'place', box);
+  view.input = writeIn('', '');
+  controls();
+}
+
+function openNew(m) {
+  if (writing()) return;
+  const place = fromPage(m.add);
+  if (!place) return say({ close: true, warn: 'hostnote can’t name this place in a note. Try the element around it.' });
+  if (view.note) blank();
+  turn = m.turn;
+  view.place = place;
+  view.input.placeholder = PLACEHOLDERS[place.flag] || 'Note for the agent';
+  box.querySelector('.place').textContent = placeOf(place).replace(/ <!--.*?-->/, ''); // a drawing's points are numbers
+  view.input.focus({ preventScroll: true });
+  size();
+}
+
+async function openNote(m) {
+  if (writing() || saving) return;
+  const mine = ++asked;
+  if (m.edit) toWrite = m.show;
+  let n = notes.find((x) => x.id === m.show);
+  if (n?.etag !== m.etag) {
+    notes = await fetch('/notes').then((r) => r.json()).catch(() => notes);
+    if (mine !== asked || writing()) return;
+    n = notes.find((x) => x.id === m.show);
+  }
+  if (!n) return say({ close: true });
+  turn = m.turn;
+  if (view.note?.id !== n.id) { openedAt = performance.now(); watch(true); }
+  if (view.note?.etag !== n.etag || view.quote !== m.quote) card(n, m.quote);
+  else size();
+  if (toWrite === n.id) edit();
+  toWrite = null;
+}
+
+// The note's text, the reply under it, and what can be done about it.
+function card(n, quote) {
+  const state = stateOf(n), hadFocus = box.contains(document.activeElement);
+  view = { note: n, quote };
+  shownAt = performance.now();
+  box.className = 'card';
+  box.dataset.state = state;
+  box.replaceChildren();
+  if (quote) add('div', 'quote', box, `${quote === 'changed' ? 'Text changed' : 'Not placed'} · “${n.text}”`);
+  const text = add('div', 'text', box, n.note);
+  text.tabIndex = 0;
+  text.addEventListener('click', () => edit());
+  if (state !== 'open') {
+    const reply = add('div', 'reply', box);
+    add('div', 'dot', reply);
+    add('b', '', reply, labelOf(n));
+    if (n.reply) reply.append(': ' + replyOf(n));
+  }
+  const acts = add('div', 'acts', box);
+  if (state === 'open') button('del', 'Delete', acts, change(remove));
+  else {
+    if (state === 'removed') button('back', 'Put back', acts, change(putBack));
+    else button('reopen', 'Reopen', acts, change(reopen));
+    if (state === 'ask') button('answer', 'Answer', acts, () => { if (view.input) card(view.note, view.quote); edit(true); });
+    if (state === 'removed') button('close', 'Close', acts, change(remove));
+    else button('close', 'Approve', acts, change(approve));
+  }
+  if (hadFocus) text.focus({ preventScroll: true });
+  size();
+}
+
+function edit(answering = false) {
+  const { note } = view;
+  if (!note || view.input || saving || stateOf(note) === 'removed' || (answering && stateOf(note) !== 'ask')) return;
+  const text = box.querySelector('.text'), acts = box.querySelector('.acts'), explicit = answering || coarse();
+  const input = writeIn(answering ? '' : note.note, answering ? 'Your answer' : '');
+  Object.assign(view, { input, answering });
+  if (answering) acts.before(input);
+  else text.after(input);
+  text.hidden = true;
+  acts.hidden = explicit;
+  box.classList.toggle('answering', answering);
+  if (explicit) controls();
+  input.focus({ preventScroll: true });
+  input.setSelectionRange(input.value.length, input.value.length);
+  size();
+  input.scrollTop = input.scrollHeight; // the cursor, at the end, in sight
+  say({ editing: true });
+}
+
+function cancel() {
+  if (view.note) { card(view.note, view.quote); return say({ editing: false }); }
+  blank();
+  say({ close: true });
+}
+
+// ---- Changes -----------------------------------------------------------------------------------
+
+const call = (method, path, { body, etag, keepalive } = {}) => fetch(path, { method, keepalive, body: body && JSON.stringify(body),
+  headers: { 'x-hostnote': CONFIG.run, ...(etag && { 'if-match': etag }) } }).catch(() => null);
+
+// Every change goes through here: seen after the press, still on what was shown then, one at a time.
+async function run(request) {
+  if (saving) return null;
+  const mine = view, { input } = view;
+  saving = true;
+  held = null;
+  say({ busy: true });
+  if (input) input.readOnly = true;
+  const old = box.querySelector('.error');
+  if (old) old.textContent = '';
+  for (let i = 0; !mine.note && !mine.place && view === mine && i < 200; i++) await sleep(5); // Return came before the place
+  const seen = await sure();
+  const res = seen && view === mine && (mine.note || mine.place) ? await request() : null;
+  const got = await res?.json().catch(() => null);
+  saving = false;
+  say({ busy: false });
+  if (view !== mine) return null; // closed meanwhile
+  if (input) input.readOnly = false;
+  if (res?.ok && got) return got;
+  const changed = [404, 412].includes(res?.status);
+  const why = !seen ? 'Something on the page covers this box.'
+    : changed ? 'This note changed. ' + (input ? 'Copy your draft, then choose Cancel to see the new version.' : 'Review it again.')
+    : res?.status === 409 ? 'Two notes share an ID. Check the notes file.'
+    : got?.error === 'link' ? 'Open the private link hostnote printed, then try again.'
+    : got?.error === 'restarted' ? 'hostnote restarted. Copy your note, then reload the page.' : 'Try again.';
+  if (input) {
+    (box.querySelector('.error') || controls().querySelector('.error')).textContent = 'Not saved. ' + why;
+    input.focus({ preventScroll: true });
+    size();
+  } else say({ warn: 'Not saved. ' + why });
+  say({ fresh: true });
+  return null;
+}
+
+async function save() {
+  const { note, answering, input } = view, typed = plain(input.value);
+  if (saving) return;
+  if (!typed || (note && !answering && typed === note.note)) return cancel();
+  const text = answering ? `${note.note} · Question: ${replyOf(note)} · Answer: ${typed}` : typed;
+  const saved = await run(() => (note ? call('PATCH', '/notes/' + note.id, { body: { note: text }, etag: note.etag }) : call('POST', '/notes', { body: { ...view.place, note: text } })));
+  if (!saved) return;
+  if (note) card(saved, '');
+  else blank();
+  say({ done: saved, key: held });
+}
+
+// Saved as open at once, with what is typed in its field; then the field, to say what is still wrong.
+async function reopen() {
+  const { note, input } = view;
+  const saved = await run(() => call('PATCH', '/notes/' + note.id, { body: { note: plain(input?.value) || note.note }, etag: note.etag }));
+  if (!saved) return;
+  card(saved, '');
+  say({ done: saved, stay: true });
+  edit();
+}
+
+async function remove() {
+  const { note } = view;
+  if (!await run(() => call('DELETE', '/notes/' + note.id, { etag: note.etag }))) return;
+  blank();
+  say({ close: true, fresh: true });
+}
+
+async function putBack() {
+  const { note } = view;
+  if (await run(() => call('POST', '/notes/' + note.id, { etag: note.etag }))) say({ fresh: true });
+}
+
+// The page holds it for the time to undo. It closes a done note itself; for any other, it asks for the version approved here.
+async function approve() {
+  if (view.input) cancel();
+  const { note } = view;
+  if (!await run(async () => new Response('true'))) return;
+  if (stateOf(note) !== 'done') approved.set(note.id, note.etag);
+  say({ approve: note.id, etag: note.etag });
+}
+
+async function commit(id, keepalive = false) {
+  const etag = approved.get(id);
+  approved.delete(id);
+  const res = etag && await call('DELETE', '/notes/' + id, { etag, keepalive });
+  say({ committed: id, status: res?.status });
+}
+
+async function passOn(method) {
+  const res = await call(method, '/send');
+  const got = await res?.json().catch(() => null);
+  say({ sent: res?.status || 0, error: got?.error });
+}
+
+// ---- The page, the keys ------------------------------------------------------------------------
+
+function hear(m) {
+  if (m.look) {
+    document.documentElement.classList.toggle('on-dark', !!m.look.dark);
+    document.documentElement.style.setProperty('--context', Math.max(20, Math.min(m.look.room * .3, (m.look.room - 116) / 2)) + 'px');
+    size();
+  }
+  if (m.hide) blank();
+  if (m.add) openNew(m);
+  if (m.show) openNote(m);
+  if (m.undo) approved.clear();
+  if (m.commit) commit(m.commit);
+  if (m.send) passOn(m.send === 'DELETE' ? 'DELETE' : 'POST');
+}
+
+if (parent === window) arrive();
+else {
+  blank();
+  // While it watches, Chromium drops the clicks in a frame that moved less than half a second ago. A click on a note's
+  // text only opens it for writing, so over the text it waits. For a new note it never watches.
+  addEventListener('mousemove', (e) => {
+    const left = e.target.className === 'text' ? 600 - performance.now() + openedAt : 0;
+    if (left > 0 === !!resting) return;
+    watch(left <= 0);
+    if (left > 0) resting = setTimeout(watch, left, true);
+  }, true);
+  addEventListener('message', (e) => {
+    if (port || e.source !== parent || !e.ports[0]) return; // frame-ancestors says which pages can be the parent
+    port = e.ports[0];
+    port.onmessage = (m) => hear(m.data);
+    say({ ready: true });
+    size();
+  });
+  // On the note's text, never on a button: the page can bring the focus here at any time.
+  addEventListener('focus', () => (view.input || box.querySelector('.text')).focus({ preventScroll: true }));
+  addEventListener('keydown', (e) => {
+    if (!e.isTrusted) return;
+    const on = document.activeElement, key = { key: e.key, code: e.code, shiftKey: e.shiftKey }, plainKey = !e.metaKey && !e.ctrlKey && !e.altKey;
+    if (e.key === 'Escape' && on === view.input && !saving) { e.preventDefault(); return cancel(); }
+    if (saving) { e.preventDefault(); if (plainKey && e.key.length === 1) held = key; return; }
+    if (on === view.input) {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!e.repeat) save(); }
+      return;
+    }
+    if (['Enter', ' '].includes(e.key)) {
+      if (on.className === 'text') { e.preventDefault(); edit(); } else if (e.repeat) e.preventDefault();
+      return;
+    }
+    if (['Tab', 'Shift', 'Alt', 'Meta', 'Control', 'CapsLock'].includes(e.key)) return;
+    if (plainKey) e.preventDefault();
+    say({ key }); // the page's keys work from here too
+  }, true);
+  for (const type of ['dragover', 'drop']) addEventListener(type, (e) => e.preventDefault());
+  addEventListener('resize', size);
+  addEventListener('pagehide', () => { for (const id of [...approved.keys()]) commit(id, true); });
+}
+</script>
+</html>
