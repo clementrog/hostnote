@@ -156,7 +156,7 @@ async function annotate(block, picks) {
       if (!servers.length && !reviews.length) return { say: `No dev server is running in ${short(folder)}. Start it, then try again.` };
       const away = (r) => (mine.some((s) => s.port === r.shows) ? 0 : inside(folder, r.folder) ? 1 : 2);
       return {
-        title: servers.length ? 'Annotate' : `No dev server in ${short(folder)}. Open a running hostnote?`,
+        title: servers.length ? 'Open in Hostnote' : `No dev server in ${short(folder)}. Open a running hostnote?`,
         items: [
           ...servers.map((s) => ({ id: 'port:' + s.port, title: 'localhost:' + s.port, subtitle: short(s.folder), icon: 'globe',
             ...(s.mine && { detail: 'This session' }) })),

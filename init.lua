@@ -1,4 +1,4 @@
--- hostnote for Rex: "Annotate Localhost…" and "Send Notes to Agent" in the command palette (⇧⌘P).
+-- hostnote for Rex: "Open in Hostnote…" and "Send Notes to Agent" in the command palette (⇧⌘P).
 --
 -- In ~/.config/rex/init.lua, with this folder in ~/.config/rex/plugins/hostnote:
 --   require("plugins.hostnote").setup()
@@ -69,10 +69,10 @@ end
 function M.setup()
   rex.action{
     name = "hostnote_annotate",
-    title = "Annotate Localhost…",
+    title = "Open in Hostnote…",
     description = "Your dev server with notes, in a pane beside the agent",
     category = "Agents",
-    keywords = "hostnote notes review feedback browser dev server localhost",
+    keywords = "hostnote annotate notes review feedback browser dev server localhost",
     run = function(ctx) return run("annotate", ctx) end,
   }
   rex.action{
@@ -80,7 +80,7 @@ function M.setup()
     title = "Send Notes to Agent",
     description = "Ask the agent in this tab to act on the open notes",
     category = "Agents",
-    keywords = "hostnote notes review feedback localhost",
+    keywords = "hostnote annotate notes review feedback localhost",
     run = function(ctx) return run("send", ctx) end,
   }
 end
