@@ -15,7 +15,7 @@
 <p align="center">Point at what's wrong on your running app. Your coding agent fixes it.</p>
 
 <p align="center">
-  <img src="docs/demo.gif" width="100%" alt="Leaving notes on a running page, then the agent clearing them" />
+  <img src="docs/demo.gif" width="100%" alt="A note, a drawing and an arrow left on a running page, then Claude Code making the three changes" />
 </p>
 
 hostnote puts a notes layer on your local dev server. Click an element, select some text or draw a box, and type what's wrong. Your agent gets the exact spot, not your best description of it.
