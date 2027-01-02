@@ -62,6 +62,7 @@ A note looks like this:
 - `npm install --global hostnote` keeps it on your computer
 - `hostnote 3000 --tailnet` also prints a private link. Open it once on each device. Add a path at its end to land on a page, like `…/#k3yFr0mTheL1nk/pricing`
 - Add `.hostnote.md` to your `.gitignore` to keep notes out of git
+- If port 4000 is taken, hostnote uses the next free one and prints it
 - Run your app outside ports 41000 to 48999: hostnote uses them for its notes frame
 
 </details>
@@ -78,7 +79,7 @@ Tap **+ Note**, or **+** beside the count, then the part of the page you mean. O
 
 Click the count to see the notes of every page.
 
-- **Approve** removes a note. **Approve all** takes only replies that say what was done. You have six seconds to undo
+- **Approve** removes a note. **Approve all** takes only replies that say what was done. Undo lasts up to six seconds, and ends when you close the list or leave the page
 - **Answer** replies to a blue question, on the same line
 - **Reopen** clears a reply, so you can say what still needs work
 - **Put back** brings back a line removed outside hostnote, until you stop it
@@ -89,7 +90,7 @@ Click the count to see the notes of every page.
 <details>
 <summary>How Send works</summary>
 
-In a Rex pane, hostnote recognizes Codex, Claude Code, Grok and agy. It sends the request to the session that started it, with no confirmation. If the agent is busy, it waits up to 10 minutes. Press again to cancel.
+In a Rex pane, hostnote recognizes Codex, Claude Code, Grok and agy. It sends the request to the session that started it, with no confirmation. If the agent is busy, it waits up to 10 minutes: press again to cancel. Codex can also queue the request straight away, and hostnote can't cancel that.
 
 With Grok and agy, it only checks that the terminal process is the same. If you switch conversations there, restart hostnote.
 
