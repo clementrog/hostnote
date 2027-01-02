@@ -1,44 +1,38 @@
-<p align="center">
+<h1>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/clementrog/hostnote/main/docs/icon-dark.png" />
-    <img src="https://raw.githubusercontent.com/clementrog/hostnote/main/docs/icon.png" width="112" alt="" />
+    <source media="(max-width: 500px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/clementrog/hostnote/main/docs/hero-phone-dark.png">
+    <source media="(max-width: 500px)" srcset="https://raw.githubusercontent.com/clementrog/hostnote/main/docs/hero-phone-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/clementrog/hostnote/main/docs/hero-dark.png">
+    <img src="https://raw.githubusercontent.com/clementrog/hostnote/main/docs/hero-light.png" width="838" alt="hostnote. Point at what's wrong on localhost. Your coding agent fixes it.">
   </picture>
-</p>
-
-<h1 align="center">hostnote</h1>
-
-<p align="center">
-  <a href="https://github.com/RichardLitt/standard-readme"><img src="https://img.shields.io/badge/readme%20style-standard-brightgreen.svg?style=flat-square" alt="standard-readme compliant" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square" alt="License: MIT" /></a>
-</p>
-
-<p align="center">Point at what's wrong on your running app. Your coding agent fixes it.</p>
-
-<p align="center"><a href="https://clementrog.com/hostnote">clementrog.com/hostnote</a></p>
-
-<p align="center">
-  <img src="docs/demo.gif" width="100%" alt="A note, a drawing and an arrow left on a running page, then Claude Code making the three changes" />
-</p>
-
-hostnote puts a notes layer on your local dev server. Click an element, select some text or draw a box, and type what's wrong. Your agent gets the exact spot, not your best description of it.
-
-Each note is one line in `.hostnote.md`. Ask your agent to read the file and make the changes. Its reply shows up on the page, green for a fix or blue for a question. You decide when to close the note.
-
-- **Any stack.** hostnote is a proxy in front of your dev server. Nothing to install in your app, and hot reload keeps working.
-- **Any agent.** Claude Code, Codex, or any agent that can read a file in your project.
-- **Exact spots.** Each note carries the page, a CSS selector, and the text you selected or the box you drew.
-- **Your other computers.** With `--tailnet`, open the private link it prints on any computer in your Tailscale network.
-- **Local.** No account, no browser extension, no outside service. The notes are a Markdown file you can edit yourself.
-
-## Install
-
-Needs Node.js 22.15 or later. No dependencies.
+</h1>
 
 ```sh
 npx hostnote 3000
 ```
 
-Or install it once with `npm install --global hostnote`.
+Your dev server stays on 3000. hostnote serves the same page on 4000, with notes. Try it at [clementrog.com/hostnote](https://clementrog.com/hostnote).
+
+<img src="docs/demo.gif" width="100%" alt="A note, a drawing and an arrow left on a running page, then Claude Code making the three changes">
+
+## Point, don't describe
+
+Click an element, select some text or draw a box, and type what's wrong. Your agent gets the page, the selector, and the text you selected or the box you drew. You never explain where.
+
+Each note is one line in `.hostnote.md`. Ask your agent to read the file and make the changes. Its reply shows up on the page, green for a fix or blue for a question. You decide when to close the note.
+
+- **Any stack.** hostnote is a proxy in front of your dev server. Nothing to install in your app, and hot reload keeps working.
+- **Any agent.** Claude Code, Codex, or any agent that can read a file in your project.
+- **Your other computers.** With `--tailnet`, open the private link it prints on any computer in your Tailscale network.
+- **Local.** No account, no browser extension, no outside service. The notes are a Markdown file you can edit yourself.
+
+## Install
+
+Needs Node.js 22.15 or later. No dependencies. `npx` runs hostnote without installing it. To keep it:
+
+```sh
+npm install --global hostnote
+```
 
 ## Usage
 
