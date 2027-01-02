@@ -14,6 +14,8 @@
 
 <p align="center">Point at what's wrong on your running app. Your coding agent fixes it.</p>
 
+<p align="center"><a href="https://clementrog.com/hostnote">clementrog.com/hostnote</a></p>
+
 <p align="center">
   <img src="docs/demo.gif" width="100%" alt="A note, a drawing and an arrow left on a running page, then Claude Code making the three changes" />
 </p>
