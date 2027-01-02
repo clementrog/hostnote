@@ -30,13 +30,13 @@ Your dev server stays on 3000. hostnote serves the same page on 4000, with notes
 
 ## Point, don't describe
 
-- **Exact spots.** Your agent gets the page, the selector and the text. You never explain where.
-- **It asks.** Green is done. Blue is a question: answer it right there on the page.
-- **You decide** when a note is closed.
-- **Lines in a file.** Notes live in `.hostnote.md`. Read it, grep it, edit it. Claude Code, Codex, or any agent that reads files can act on it.
-- **Nothing in your app.** It's a proxy: any framework, and hot reload passes through.
-- **Your other computers.** `--tailnet` prints a private link for your Tailscale network.
-- **Local.** No account, no browser extension, no outside service. Zero dependencies, Node.js 22.15 or later.
+- **Exact spots.** Your agent gets the page, the selector and the text. You never explain where
+- **It asks.** Green is done. Blue is a question: answer it right there on the page
+- **You decide** when a note is closed
+- **Lines in a file.** Notes live in `.hostnote.md`. Read it, grep it, edit it. Claude Code, Codex, or any agent that reads files can act on it
+- **Nothing in your app.** It's a proxy: any framework, and hot reload passes through
+- **Your other computers.** `--tailnet` prints a private link for your Tailscale network
+- **Local.** No account, no browser extension, no outside service. Zero dependencies, Node.js 22.15 or later
 
 ## Send notes to your agent
 
@@ -59,10 +59,10 @@ A note looks like this:
 <details>
 <summary>Options</summary>
 
-- `npm install --global hostnote` keeps it on your computer.
-- `hostnote 3000 --tailnet` also prints a private link. Open it once on each device. Add a path at its end to land on a page, like `…/#k3yFr0mTheL1nk/pricing`.
-- Add `.hostnote.md` to your `.gitignore` to keep notes out of git.
-- Run your app outside ports 41000 to 48999: hostnote uses them for its notes frame.
+- `npm install --global hostnote` keeps it on your computer
+- `hostnote 3000 --tailnet` also prints a private link. Open it once on each device. Add a path at its end to land on a page, like `…/#k3yFr0mTheL1nk/pricing`
+- Add `.hostnote.md` to your `.gitignore` to keep notes out of git
+- Run your app outside ports 41000 to 48999: hostnote uses them for its notes frame
 
 </details>
 
@@ -78,11 +78,11 @@ Tap **+ Note**, or **+** beside the count, then the part of the page you mean. O
 
 Click the count to see the notes of every page.
 
-- **Approve** removes a note. **Approve all** takes only replies that say what was done. You have six seconds to undo.
-- **Answer** replies to a blue question, on the same line.
-- **Reopen** clears a reply, so you can say what still needs work.
-- **Put back** brings back a line removed outside hostnote, until you stop it.
-- **Text changed** means the words you marked are different now. A note hostnote can't place stays in the list.
+- **Approve** removes a note. **Approve all** takes only replies that say what was done. You have six seconds to undo
+- **Answer** replies to a blue question, on the same line
+- **Reopen** clears a reply, so you can say what still needs work
+- **Put back** brings back a line removed outside hostnote, until you stop it
+- **Text changed** means the words you marked are different now. A note hostnote can't place stays in the list
 
 </details>
 
@@ -102,8 +102,8 @@ When a send fails, the page says why. hostnote never sends twice by itself, so c
 
 It adds two commands to the palette.
 
-- **Open in Hostnote…** opens your dev server with notes, beside your agent. With several servers, or none, it shows a list. Closing the pane stops the hostnote it started.
-- **Send Notes to Agent** sends the open notes to the agent in the tab, once it is idle and its prompt is empty.
+- **Open in Hostnote…** opens your dev server with notes, beside your agent. With several servers, or none, it shows a list. Closing the pane stops the hostnote it started
+- **Send Notes to Agent** sends the open notes to the agent in the tab, once it is idle and its prompt is empty
 
 ```sh
 git clone https://github.com/clementrog/hostnote ~/.config/rex/plugins/hostnote
