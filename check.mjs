@@ -2048,6 +2048,23 @@ else {
       assert.ok((await rows()).some((r) => r[1] === 'tight' && r[3].endsWith('not placed')), JSON.stringify(await rows()));
       await key('Escape', 'Escape');
     });
+    await check('a box or a circle on an element the page hides is not placed, and comes back with it', async () => {
+      fs.appendFileSync(file, '- / · box 4,4 60×20 in `h1` — square <!-- id:b0b0 -->\n- / · circle box 4,4 60×20 in `h1` "Fernway", window 1200×800 — round <!-- id:c0c0 -->\n');
+      await sleep(900);
+      const shown = () => layer(`[...r.querySelectorAll('.mark')].filter((m) => ['b0b0', 'c0c0'].includes(m.dataset.id) && m.style.display !== 'none').map((m) => m.dataset.id + ' ' + [m.style.left, m.style.top]).sort()`);
+      const before = await shown();
+      assert.equal(before.length, 2, JSON.stringify(before));
+      await js(`document.querySelector('h1').style.display = 'none'`);
+      await sleep(200);
+      assert.deepEqual(await shown(), []);
+      await openList();
+      const got = await rows();
+      for (const text of ['square', 'round']) assert.ok(got.some((r) => r[1] === text && r[3].endsWith('not placed')), JSON.stringify(got));
+      await key('Escape', 'Escape');
+      await js(`document.querySelector('h1').style.display = ''`);
+      await sleep(200);
+      assert.deepEqual(await shown(), before);
+    });
     await check('a URL change without reload draws that page\'s notes', async () => {
       await js(`history.pushState(null, '', '/other')`);
       await sleep(400);

@@ -418,6 +418,7 @@
     const found = anchors.get(n.id);
     if (!found) return null;
     if (n.kind === 'box') {
+      if (!found.getClientRects().length) return null; // the page hides it: it has no place
       const r = found.getBoundingClientRect();
       return { el: found, rect: new DOMRect(r.left + n.x, r.top + n.y, n.w, n.h), changed: n.ink && !startsWith(found, n.text) };
     }
