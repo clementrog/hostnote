@@ -39,9 +39,9 @@ function command(tool, args) {
   assert.equal(args.shift(), '--autostart=false');
   if (args[1] === 'inspect') {
     assert.deepEqual(args, ['block', 'inspect', block, '--json']);
-    return { block: { block_id: pane.block || block }, session_id: session };
+    return { block: { block_id: pane.block || block, owner: pane.device }, session_id: pane.session || session };
   }
-  assert.deepEqual(args.splice(0, 6), ['block', 'call', '-s', session, '-b', block]);
+  assert.deepEqual(args.splice(0, 6), ['block', 'call', '-s', pane.session || session, '-b', block]);
   const owner = { pid, name };
   switch (args[0]) {
     case 'process': return { foreground: owner };
@@ -232,6 +232,18 @@ try {
   assert.equal((await claude.send()).ok, true);
   assert.deepEqual(sent, [paste, '\r']);
   console.log('ok   Claude keeps its own conversation, drafts and permission prompts');
+
+  // Rex's owner of a pane is the device that types in it: none, or another one each time Rex opens on a phone or a second Mac.
+  // A tab can move to another Rex session too, and its pane keeps its ID.
+  pane = { name: 'claude', app: 'claude-code', device: 'client:mac' };
+  const moved = await connectAgent(folder);
+  for (const change of [{ device: 'client:phone' }, { device: undefined }, { session: 'session:' + thread }]) {
+    sent.length = 0;
+    pane = { name: 'claude', app: 'claude-code', ...change };
+    assert.equal((await moved.send()).message, 'Sent to Claude Code.');
+    assert.deepEqual(sent, [paste, '\r']);
+  }
+  console.log('ok   the same agent is found when Rex opens on another device, or its tab moves to another session');
 
   for (const [name, label] of [['grok-1.0.112-macos-aarch64', 'Grok'], ['antigravity', 'agy'], ['agy', 'agy']]) {
     sent.length = 0;

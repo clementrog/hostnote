@@ -82,7 +82,8 @@ async function inspect(block, queue, picked) {
   // Typing reaches whatever conversation the pane shows. That is the one a picked pane means.
   const thread = picked ? undefined : await conversation(agent, fg.pid, queue);
   if (thread === null) return null;
-  const identity = JSON.stringify([session, pane.owner, fg.pid, fg.user_id, fg.name, fg.path, fg.cwd, app, thread]);
+  // The agent, not where it shows: Rex's session and the pane's owner, the device that types in it, change under it.
+  const identity = JSON.stringify([fg.pid, fg.user_id, fg.name, fg.path, fg.cwd, app, thread]);
   // The agent's own state only. Claude Code adds a record for each program it left running, such as the dev server,
   // and a hook may add its own, such as one that says it is the person's turn.
   // Claude Code also says it works for as long as such a program runs. Its screen then shows if its turn is over.
